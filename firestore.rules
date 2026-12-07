@@ -7,7 +7,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidRating(val) {
@@ -77,18 +77,40 @@ service cloud.firestore {
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
+    function isValidDepartmentPassword(data) {
+      return data.keys().hasAll(['location', 'factory', 'department', 'password', 'isDefault', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'location', 'factory', 'department', 'password', 'isDefault', 'updatedAt', 'updatedBy']) &&
+             (!('id' in data) || isValidId(data.id)) &&
+             data.location in ['Karachi', 'Lahore', 'Mirpur'] &&
+             data.factory in ['Master Lifestyle Pvt. Ltd.', 'Master Molty Foam'] &&
+             (data.location != 'Mirpur' || data.factory == 'Master Molty Foam') &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 100 &&
+             data.password is string && data.password.size() >= 1 && data.password.size() <= 64 &&
+             data.isDefault is bool &&
+             data.updatedAt is string && data.updatedAt.size() <= 40 &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 100));
+    }
+
     match /kaizens/{kaizenId} {
       // Departmental and Centralized QR portals use facility/section credentials in-app; strict schema & size validation enforced here
-      allow read: if true;
+      allow get: if isValidId(kaizenId);
+      allow list: if true;
       allow create: if isValidId(kaizenId) && isValidKaizen(request.resource.data);
       allow update: if isValidId(kaizenId) && isValidKaizen(request.resource.data);
-      allow delete: if false;
+      allow delete: if isValidId(kaizenId);
     }
 
     match /settings/{settingId} {
       allow get: if settingId == 'portal';
       allow list: if false;
       allow create, update: if settingId == 'portal' && isValidPortalSettings(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /departmentPasswords/{deptKey} {
+      allow get: if isValidId(deptKey);
+      allow list: if true;
+      allow create, update: if isValidId(deptKey) && isValidDepartmentPassword(request.resource.data);
       allow delete: if false;
     }
   }

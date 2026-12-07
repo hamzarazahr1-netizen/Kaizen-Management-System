@@ -38,7 +38,9 @@ import {
   Pencil,
   Upload,
   Trash2,
-  Save
+  Save,
+  AlertTriangle,
+  X
 } from 'lucide-react';
 import TrademarkStamp from './TrademarkStamp';
 
@@ -95,9 +97,11 @@ interface RecordsProps {
   user: User;
   kaizens: Kaizen[];
   onUpdate: (kaizen: Kaizen) => Promise<void> | void;
+  onDelete?: (kaizenId: string) => Promise<void>;
+  onDeleteAll?: () => Promise<number>;
 }
 
-const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
+const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, onDeleteAll }) => {
   const userIsSuperAdmin = isSuperAdmin(user);
   const userIsLocationAdmin = isLocationAdmin(user);
   const rankedKaizens = useMemo(() => enrichKaizensWithRankings(kaizens), [kaizens]);
@@ -125,6 +129,14 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingBooklet, setIsExportingBooklet] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<RankedKaizen | null>(null);
+  const [isDeletingSingle, setIsDeletingSingle] = useState(false);
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [deleteAllConfirmText, setDeleteAllConfirmText] = useState('');
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteSuccessNotice, setDeleteSuccessNotice] = useState('');
 
   const selectedKaizen = useMemo(
     () => rankedKaizens.find((k) => k.id === selectedKaizenId) || null,
@@ -388,8 +400,63 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
     }
   };
 
+  const handleConfirmDeleteSingle = async () => {
+    if (!deleteTarget || !onDelete || isDeletingSingle) return;
+    setIsDeletingSingle(true);
+    setDeleteError('');
+    try {
+      const removedId = deleteTarget.id;
+      await onDelete(removedId);
+      if (selectedKaizenId === removedId) {
+        setSelectedKaizenId(null);
+      }
+      setDeleteTarget(null);
+      setDeleteSuccessNotice(`Kaizen ${removedId} permanently deleted from the database.`);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete Kaizen record.');
+    } finally {
+      setIsDeletingSingle(false);
+    }
+  };
+
+  const handleConfirmDeleteAll = async () => {
+    if (!onDeleteAll || isDeletingAll || deleteAllConfirmText.trim().toUpperCase() !== 'DELETE ALL') {
+      return;
+    }
+    setIsDeletingAll(true);
+    setDeleteError('');
+    try {
+      const deletedCount = await onDeleteAll();
+      setSelectedKaizenId(null);
+      setShowDeleteAllModal(false);
+      setDeleteAllConfirmText('');
+      setDeleteSuccessNotice(
+        deletedCount > 0
+          ? `Successfully removed all ${deletedCount} Kaizen records from the backend database. Portal is clean and ready for live data.`
+          : 'Database is already empty.'
+      );
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to remove all Kaizen records.');
+    } finally {
+      setIsDeletingAll(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {deleteSuccessNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3">
+          <span>{deleteSuccessNotice}</span>
+          <button
+            type="button"
+            onClick={() => setDeleteSuccessNotice('')}
+            className="text-emerald-700 hover:text-emerald-950 p-1"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Filter & Export Bar */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
         <div className="flex flex-wrap gap-3 items-end justify-between">
@@ -533,6 +600,23 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
               <FileDown className="w-3.5 h-3.5" />
               <span>CSV</span>
             </button>
+
+            {userIsSuperAdmin && onDeleteAll && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteAllConfirmText('');
+                  setDeleteError('');
+                  setShowDeleteAllModal(true);
+                }}
+                disabled={kaizens.length === 0}
+                className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
+                title="Remove all dummy/trial Kaizen records from database"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Remove All Kaizens</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -645,6 +729,20 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
                       <FileDown className="w-3.5 h-3.5" />
                       <span>{downloadingPdfId === k.id ? '...' : 'PDF'}</span>
                     </button>
+                    {userIsSuperAdmin && onDelete && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError('');
+                          setDeleteTarget(k);
+                        }}
+                        title={`Delete ${k.id} permanently`}
+                        className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg transition-colors"
+                        aria-label={`Delete Kaizen ${k.id}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -703,6 +801,19 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
                   <FileDown className="w-3.5 h-3.5" />
                   <span>{downloadingPdfId === selectedKaizen.id ? 'Generating...' : 'Download 1-Page PDF'}</span>
                 </button>
+                {userIsSuperAdmin && onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteError('');
+                      setDeleteTarget(selectedKaizen);
+                    }}
+                    className="bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-3.5 py-2 rounded-lg transition-colors flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedKaizenId(null)}
@@ -1276,6 +1387,160 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate }) => {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Single Kaizen Permanent Delete Confirmation Modal (Super Admin Only) */}
+      {userIsSuperAdmin && deleteTarget && (
+        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-[260]">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="bg-red-700 px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                <h3 className="text-sm font-bold">Delete Kaizen Permanently</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={isDeletingSingle}
+                className="text-red-100 hover:text-white p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-700 leading-relaxed">
+                Are you sure you want to permanently delete this Kaizen record and its attached
+                Before/After photos from the cloud database to free storage?
+              </p>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs space-y-1">
+                <p className="font-mono font-extrabold text-slate-900">{deleteTarget.id}</p>
+                <p className="text-slate-600">
+                  {deleteTarget.location} · {deleteTarget.factory} ·{' '}
+                  <strong className="text-slate-900">{deleteTarget.department}</strong>
+                </p>
+                <p className="text-slate-500">
+                  Initiator: {deleteTarget.initiator} · {deleteTarget.month} · {deleteTarget.status}
+                </p>
+              </div>
+              <p className="text-[11px] font-semibold text-red-700">
+                This action cannot be undone. Factory rankings and rewards will recalculate automatically.
+              </p>
+              {deleteError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-xs font-semibold">
+                  {deleteError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  disabled={isDeletingSingle}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteSingle}
+                  disabled={isDeletingSingle}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isDeletingSingle ? 'Deleting...' : 'Delete Forever'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remove All Kaizens Confirmation Modal (Super Admin Go-Live Cleanup) */}
+      {userIsSuperAdmin && showDeleteAllModal && (
+        <div className="fixed inset-0 bg-slate-900/85 backdrop-blur-sm flex items-center justify-center p-4 z-[260]">
+          <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full border border-red-200 overflow-hidden">
+            <div className="bg-red-700 px-6 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-5 h-5" />
+                <div>
+                  <h3 className="text-sm font-extrabold">Remove All Kaizen Records</h3>
+                  <p className="text-[11px] text-red-100">Clear all dummy / trial data from database</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteAllModal(false)}
+                disabled={isDeletingAll}
+                className="text-red-100 hover:text-white p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-xs text-red-900 space-y-1.5">
+                <p className="font-extrabold">
+                  Warning: You are about to permanently delete all {kaizens.length} Kaizen{' '}
+                  {kaizens.length === 1 ? 'record' : 'records'} across Karachi, Lahore, and Mirpur!
+                </p>
+                <p className="text-red-800 leading-relaxed">
+                  All submissions, scores, evaluations, and embedded Before/After photos will be
+                  erased from backend Firestore storage. Department passwords and your permanent
+                  shopfloor QR code will <strong>not</strong> be affected.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Type <span className="font-mono font-extrabold text-red-700">DELETE ALL</span> to confirm:
+                </label>
+                <input
+                  type="text"
+                  value={deleteAllConfirmText}
+                  onChange={(e) => setDeleteAllConfirmText(e.target.value)}
+                  disabled={isDeletingAll}
+                  placeholder="DELETE ALL"
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-mono font-bold text-slate-900 bg-slate-50 focus:bg-white focus:border-red-600 outline-none"
+                />
+              </div>
+
+              {deleteError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-xs font-semibold">
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteAllModal(false)}
+                  disabled={isDeletingAll}
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteAll}
+                  disabled={
+                    isDeletingAll || deleteAllConfirmText.trim().toUpperCase() !== 'DELETE ALL'
+                  }
+                  className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {isDeletingAll ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white/25 border-t-white rounded-full animate-spin" />
+                      <span>Deleting All Records...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Permanently Delete All ({kaizens.length})</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

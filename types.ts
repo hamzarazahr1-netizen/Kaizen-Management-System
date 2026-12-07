@@ -142,6 +142,38 @@ export interface RankedKaizen extends Kaizen {
   totalReward: number;
 }
 
+export type AppTab = 'dashboard' | 'submit' | 'records' | 'analytics' | 'passwords' | 'guide';
+
+export const MONTHLY_DEPT_KAIZEN_TARGET = 4;
+
+export const DEFAULT_DEPARTMENT_PASSWORD = '123';
+
+export interface DepartmentPasswordRecord {
+  id: string;
+  location: Location;
+  factory: Factory;
+  department: string;
+  password: string;
+  isDefault: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export const buildDepartmentAccountId = (
+  location: Location,
+  factory: Factory,
+  department: string
+): string => {
+  const locSlug = location.toLowerCase();
+  const facSlug = factory === Factory.MASTER_MOLTY_FOAM ? 'molty' : 'lifestyle';
+  const secSlug = department
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `${locSlug}_${facSlug}_${secSlug || 'section'}`.slice(0, 128);
+};
+
 export interface User {
   id: string;
   name: string;
@@ -149,6 +181,8 @@ export interface User {
   department: string;
   location: Location | 'ALL';
   factory: Factory | 'ALL';
+  mustChangePassword?: boolean;
+  activePassword?: string;
 }
 
 export const isSuperAdmin = (user: User): boolean =>
@@ -166,9 +200,18 @@ export const MOLTY_FOAM_DEPARTMENTS = [
   'Foam Section',
   'Spring Section',
   'Rebound Section',
-  'Uncver Section',
+  'Uncover Section',
   'Accessories Section'
 ];
+
+export function normalizeDepartmentName(department: string): string {
+  const trimmed = (department || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'uncver section' || lower === 'uncver') {
+    return 'Uncover Section';
+  }
+  return trimmed;
+}
 
 export const FACTORY_DEPARTMENTS: Record<Factory, string[]> = {
   [Factory.MASTER_LIFESTYLE]: FURNITURE_DEPARTMENTS,
@@ -195,6 +238,7 @@ export const SECTION_CODES: Record<string, string> = {
   'Foam Section': 'FM',
   'Spring Section': 'SP',
   'Rebound Section': 'RB',
+  'Uncover Section': 'UC',
   'Uncver Section': 'UC',
   'Accessories Section': 'AC'
 };
@@ -233,13 +277,15 @@ export const MONTHS = [
 ];
 
 export function normalizeKaizenRecord(raw: Record<string, any>, docId: string): Kaizen {
+  const department = normalizeDepartmentName(raw.department || '');
+
   let factory: Factory;
   if (raw.factory === Factory.MASTER_MOLTY_FOAM || raw.factory === 'Karachi Molty Foam Port Qasim') {
     factory = Factory.MASTER_MOLTY_FOAM;
   } else if (raw.factory === Factory.MASTER_LIFESTYLE || raw.factory === 'Karachi Furniture Factory') {
     factory = Factory.MASTER_LIFESTYLE;
   } else {
-    factory = MOLTY_FOAM_DEPARTMENTS.includes(raw.department)
+    factory = MOLTY_FOAM_DEPARTMENTS.includes(department)
       ? Factory.MASTER_MOLTY_FOAM
       : Factory.MASTER_LIFESTYLE;
   }
@@ -257,6 +303,7 @@ export function normalizeKaizenRecord(raw: Record<string, any>, docId: string): 
   return {
     ...raw,
     id: docId,
+    department,
     location,
     factory
   } as Kaizen;

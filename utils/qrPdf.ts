@@ -205,8 +205,14 @@ export function parseQuickSubmitFromUrl(): ParsedQuickSubmitTarget | null {
 
   let matchedDept: string | undefined;
   if (matchedFactory && rawDept) {
+    const normalizedRawDept =
+      rawDept === 'uncver' || rawDept === 'uncver-section' || rawDept === 'uncver section'
+        ? 'uncover-section'
+        : rawDept;
     const units = getDepartmentsForFactory(matchedFactory);
-    matchedDept = units.find((u) => u.toLowerCase() === rawDept || toSlug(u) === rawDept);
+    matchedDept = units.find(
+      (u) => u.toLowerCase() === normalizedRawDept || toSlug(u) === normalizedRawDept
+    );
   }
 
   return {

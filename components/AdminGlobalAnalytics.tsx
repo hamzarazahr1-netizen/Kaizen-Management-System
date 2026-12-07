@@ -12,6 +12,7 @@ import {
   getFactoriesForLocation,
   getDepartmentsForFactory,
   getShortFactoryName,
+  MONTHLY_DEPT_KAIZEN_TARGET,
   isSuperAdmin,
   isLocationAdmin
 } from '../types';
@@ -20,6 +21,7 @@ import {
   enrichKaizensWithRankings,
   computeFacilityFinanceSummaries
 } from '../utils/kaizenScoring';
+import { computeFactoryParticipation } from '../utils/participation';
 import {
   exportKaizensWithPicturesExcel,
   exportRecordsCsv,
@@ -41,6 +43,7 @@ import {
   Cell
 } from 'recharts';
 import { Download, FileSpreadsheet, FileDown, Trophy, Building2 } from 'lucide-react';
+import MonthlyFactoryParticipationCard from './MonthlyFactoryParticipationCard';
 import TrademarkStamp from './TrademarkStamp';
 
 interface AdminGlobalAnalyticsProps {
@@ -141,7 +144,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           (k) => k.location === fac.location && k.factory === fac.factory && k.department === dept
         );
 
-        const target = 4 * monthsCount;
+        const target = MONTHLY_DEPT_KAIZEN_TARGET * monthsCount;
         const accIdeas = deptKaizens.filter(
           (k) => k.status === KaizenStatus.ACCEPTED && k.type === KaizenType.IDEA
         ).length;
@@ -215,8 +218,11 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
   const facilityComparisonChartData = useMemo(() => {
     const monthsCount = selectedMonth === 'All' ? Math.max(1, activeMonthsInSystem.length) : 1;
     return activeFacilityUnits.map((fac) => {
-      const units = getDepartmentsForFactory(fac.factory).filter(
-        (u) => selectedDept === 'All' || u === selectedDept
+      const summary = computeFactoryParticipation(
+        filteredRankedKaizens,
+        fac,
+        monthsCount,
+        selectedDept
       );
       const list = filteredRankedKaizens.filter(
         (k) => k.location === fac.location && k.factory === fac.factory
@@ -229,20 +235,18 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
       ).length;
       const pending = list.filter((k) => k.status === KaizenStatus.PENDING).length;
       const reward = list.reduce((s, k) => s + k.totalReward, 0);
-      const target = 4 * monthsCount * units.length;
-      const participation = target > 0 ? Math.round((list.length / target) * 100) : 0;
 
       return {
         key: fac.key,
         name: fac.shortLabel,
         fullName: fac.label,
-        Total: list.length,
+        Total: summary.totalSubmitted,
         'Acc. Ideas': accIdeas,
         'Acc. Impl': accImp,
         Pending: pending,
-        participation,
+        participation: Number(summary.avgParticipation.toFixed(1)),
         reward,
-        target
+        target: summary.totalTarget
       };
     });
   }, [activeFacilityUnits, filteredRankedKaizens, selectedDept, selectedMonth, activeMonthsInSystem]);
@@ -472,7 +476,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           <p className="text-xs font-semibold text-slate-400 mb-1">Avg Section Participation</p>
           <p className="text-3xl font-extrabold text-blue-400 tabular-nums">{avgParticipation.toFixed(1)}%</p>
           <p className="text-xs text-slate-400 mt-2 tabular-nums">
-            {totals.total} / {totals.target} Kaizens
+            {totals.total} / {totals.target} Kaizens ({MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo)
           </p>
         </div>
 
@@ -635,6 +639,21 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           ))}
         </div>
       </div>
+
+      {/* Monthly Factory Average Participation Comparison Matrix & Chart */}
+      <MonthlyFactoryParticipationCard
+        kaizens={rankedKaizens}
+        facilities={activeFacilityUnits}
+        activeMonths={activeMonthsInSystem}
+        selectedMonth={selectedMonth}
+        selectedDept={selectedDept}
+        title={
+          userIsLocationAdmin
+            ? `${user.location} Factories — Monthly Average Participation (%)`
+            : 'All-Pakistan Monthly Factory Average Participation (%)'
+        }
+        subtitle={`Target: ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens/month per dept · Factory Avg % = Sum of all dept % ÷ No. of depts`}
+      />
 
       {/* Visual Analytics Suite */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

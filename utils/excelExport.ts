@@ -4,6 +4,7 @@ import {
   KaizenStatus,
   KaizenType,
   Location,
+  MONTHLY_DEPT_KAIZEN_TARGET,
   RankedKaizen,
   getDepartmentsForFactory
 } from '../types';
@@ -11,6 +12,7 @@ import {
   EVALUATION_CRITERIA,
   computeFacilityFinanceSummaries
 } from './kaizenScoring';
+import { computeFactoryParticipation } from './participation';
 
 async function normalizeImageToJpegBase64(src: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -331,50 +333,143 @@ export async function exportKaizensWithPicturesExcel(
     });
 
   // =========================================================================
-  // SHEET 4: Facility & Section Participation Summary
+  // SHEET 4: Facility & Section Participation Summary (Target = 4/dept/mo)
   // =========================================================================
-  const wsSections = workbook.addWorksheet('Section Participation', {
-    views: [{ state: 'frozen', ySplit: 1 }]
-  });
+  const wsSections = workbook.addWorksheet('Section Participation');
   wsSections.columns = [
-    { header: 'Location', width: 12 },
-    { header: 'Factory', width: 24 },
-    { header: 'Section / Dept', width: 20 },
-    { header: 'Total Submitted', width: 15 },
-    { header: 'Acc. Ideas', width: 12 },
-    { header: 'Acc. Implemented', width: 16 },
-    { header: 'Pending', width: 12 },
-    { header: 'Rejected', width: 12 },
-    { header: 'Total Rewards (PKR)', width: 18 }
+    { width: 14 },
+    { width: 26 },
+    { width: 22 },
+    { width: 15 },
+    { width: 15 },
+    { width: 16 },
+    { width: 12 },
+    { width: 16 },
+    { width: 12 },
+    { width: 12 },
+    { width: 18 }
   ];
 
-  wsSections.getRow(1).eachCell((c) => {
+  const activeMonthsCount =
+    monthFilter === 'All'
+      ? Math.max(1, new Set(allRankedKaizens.map((k) => k.month)).size)
+      : 1;
+  const scopedFacilities = ALL_FACILITIES.filter(
+    (fac) => scopedLocation === 'ALL' || fac.location === scopedLocation
+  );
+  const periodKaizens = allRankedKaizens.filter(
+    (k) => monthFilter === 'All' || k.month === monthFilter
+  );
+
+  const facTitle = wsSections.addRow([
+    `FACTORY AVERAGE PARTICIPATION SUMMARY (${monthFilter === 'All' ? `All Active Months: ${activeMonthsCount}` : monthFilter}) · Target = ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens / Dept / Month`
+  ]);
+  facTitle.font = { bold: true, size: 11, color: { argb: 'FF0F172A' } };
+
+  const facHeader = wsSections.addRow([
+    'Location',
+    'Factory',
+    'No. of Depts',
+    'Target (S×4×Mo)',
+    'Total Submitted',
+    'Sum of Dept %',
+    'Factory Avg %',
+    'Accepted',
+    'Pending',
+    'Rejected',
+    'Total Rewards (PKR)'
+  ]);
+  facHeader.eachCell((c) => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  scopedFacilities.forEach((fac) => {
+    const summary = computeFactoryParticipation(periodKaizens, fac, activeMonthsCount, 'All');
+    const reward = periodKaizens
+      .filter((k) => k.location === fac.location && k.factory === fac.factory)
+      .reduce((s, k) => s + k.totalReward, 0);
+    const r = wsSections.addRow([
+      fac.location,
+      fac.factory,
+      summary.deptCount,
+      summary.totalTarget,
+      summary.totalSubmitted,
+      `${summary.sumOfDeptParticipation.toFixed(1)}%`,
+      `${summary.avgParticipation.toFixed(1)}%`,
+      summary.accepted,
+      summary.pending,
+      summary.rejected,
+      reward
+    ]);
+    r.eachCell((c, idx) => {
+      c.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }
+      };
+      if (idx >= 3) c.alignment = { horizontal: 'center' };
+      if (idx === 7) c.font = { bold: true, color: { argb: 'FF1D4ED8' } };
+    });
+  });
+
+  wsSections.addRow([]);
+  const deptTitle = wsSections.addRow([
+    `DEPARTMENT / SECTION PARTICIPATION BREAKDOWN (Target = ${MONTHLY_DEPT_KAIZEN_TARGET * activeMonthsCount} Kaizens)`
+  ]);
+  deptTitle.font = { bold: true, size: 11, color: { argb: 'FF0F172A' } };
+
+  const deptHeader = wsSections.addRow([
+    'Location',
+    'Factory',
+    'Section / Dept',
+    'Target',
+    'Submitted',
+    'Participation %',
+    'Acc. Ideas',
+    'Acc. Implemented',
+    'Pending',
+    'Rejected',
+    'Total Rewards (PKR)'
+  ]);
+  deptHeader.eachCell((c) => {
     c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
     c.alignment = { horizontal: 'center', vertical: 'middle' };
   });
 
-  ALL_FACILITIES.filter((fac) => scopedLocation === 'ALL' || fac.location === scopedLocation).forEach((fac) => {
+  scopedFacilities.forEach((fac) => {
     const units = getDepartmentsForFactory(fac.factory);
+    const deptTarget = MONTHLY_DEPT_KAIZEN_TARGET * activeMonthsCount;
     units.forEach((dept) => {
-      const list = allRankedKaizens.filter(
+      const list = periodKaizens.filter(
         (k) =>
           k.location === fac.location &&
           k.factory === fac.factory &&
-          k.department === dept &&
-          (monthFilter === 'All' || k.month === monthFilter)
+          k.department === dept
       );
-      wsSections.addRow([
+      const pct = deptTarget > 0 ? (list.length / deptTarget) * 100 : 0;
+      const r = wsSections.addRow([
         fac.location,
         fac.factory,
         dept,
+        deptTarget,
         list.length,
+        `${pct.toFixed(1)}%`,
         list.filter((k) => k.status === KaizenStatus.ACCEPTED && k.type === KaizenType.IDEA).length,
         list.filter((k) => k.status === KaizenStatus.ACCEPTED && k.type === KaizenType.IMPLEMENTED).length,
         list.filter((k) => k.status === KaizenStatus.PENDING).length,
         list.filter((k) => k.status === KaizenStatus.REJECTED).length,
         list.reduce((s, k) => s + k.totalReward, 0)
       ]);
+      r.eachCell((c, idx) => {
+        c.border = {
+          top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }
+        };
+        if (idx >= 4) c.alignment = { horizontal: 'center' };
+        if (idx === 6) c.font = { bold: true };
+      });
     });
   });
 

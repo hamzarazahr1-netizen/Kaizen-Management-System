@@ -14,6 +14,8 @@ import {
   MOLTY_FOAM_DEPARTMENTS,
   getFactoriesForLocation,
   getDepartmentsForFactory,
+  AppTab,
+  MONTHLY_DEPT_KAIZEN_TARGET,
   isSuperAdmin,
   isLocationAdmin
 } from '../types';
@@ -21,6 +23,10 @@ import {
   enrichKaizensWithRankings,
   computeFacilityFinanceSummaries
 } from '../utils/kaizenScoring';
+import {
+  computeDeptParticipation,
+  computeFactoryParticipation
+} from '../utils/participation';
 import {
   BarChart,
   Bar,
@@ -37,12 +43,13 @@ import {
 import { QrCode, ArrowRight, Trophy } from 'lucide-react';
 import DepartmentQrCard from './DepartmentQrCard';
 import QrPosterModal from './QrPosterModal';
+import MonthlyFactoryParticipationCard from './MonthlyFactoryParticipationCard';
 import TrademarkStamp from './TrademarkStamp';
 
 interface DashboardProps {
   user: User;
   kaizens: Kaizen[];
-  onNavigateTab?: (tab: 'dashboard' | 'submit' | 'records' | 'analytics') => void;
+  onNavigateTab?: (tab: AppTab) => void;
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) => {
@@ -150,21 +157,30 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
     const monthsCount = selectedMonth === 'All' ? Math.max(1, activeMonthsInSystem.length) : 1;
 
     let totalSectionSlots = 0;
+    let sumOfDeptParticipation = 0;
+    let target = 0;
+
     if (user.role === 'DEPARTMENT') {
       totalSectionSlots = 1;
+      const metric = computeDeptParticipation(total, monthsCount);
+      target = metric.target;
+      sumOfDeptParticipation = metric.participation;
     } else {
       activeFacilityUnits.forEach((fac) => {
-        const units = getDepartmentsForFactory(fac.factory);
-        if (selectedDept === 'All') {
-          totalSectionSlots += units.length;
-        } else if (units.includes(selectedDept)) {
-          totalSectionSlots += 1;
-        }
+        const summary = computeFactoryParticipation(
+          filteredKaizens,
+          fac,
+          monthsCount,
+          selectedDept
+        );
+        totalSectionSlots += summary.deptCount;
+        target += summary.totalTarget;
+        sumOfDeptParticipation += summary.sumOfDeptParticipation;
       });
     }
 
-    const target = 4 * monthsCount * Math.max(0, totalSectionSlots);
-    const participation = target > 0 ? (total / target) * 100 : 0;
+    const participation =
+      totalSectionSlots > 0 ? sumOfDeptParticipation / totalSectionSlots : 0;
 
     return {
       total,
@@ -178,6 +194,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
       totalReward,
       participation,
       target,
+      monthsCount,
+      totalSectionSlots,
+      sumOfDeptParticipation,
       totalIdeasCount,
       totalImpCount
     };
@@ -240,30 +259,30 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
       });
   }, [filteredKaizens, selectedLocation, selectedMonth, selectedDept, activeMonthsInSystem]);
 
-  // All 5 Facility Units Comparison
+  // All 5 Facility Units Comparison (Explicit Factory Avg % = Σ dept % ÷ dept count)
   const facilityCards = useMemo(() => {
     const monthsCount = selectedMonth === 'All' ? Math.max(1, activeMonthsInSystem.length) : 1;
     return activeFacilityUnits.map((fac) => {
-      const units = getDepartmentsForFactory(fac.factory);
-      const deptCount =
-        selectedDept === 'All' ? units.length : units.includes(selectedDept) ? 1 : 0;
-      const list = filteredKaizens.filter(
-        (k) => k.location === fac.location && k.factory === fac.factory
+      const summary = computeFactoryParticipation(
+        filteredKaizens,
+        fac,
+        monthsCount,
+        selectedDept
       );
-      const accepted = list.filter((k) => k.status === KaizenStatus.ACCEPTED).length;
-      const pending = list.filter((k) => k.status === KaizenStatus.PENDING).length;
-      const reward = list.reduce((s, k) => s + k.totalReward, 0);
-      const target = 4 * monthsCount * deptCount;
-      const participation = target > 0 ? (list.length / target) * 100 : 0;
+      const reward = filteredKaizens
+        .filter((k) => k.location === fac.location && k.factory === fac.factory)
+        .reduce((s, k) => s + k.totalReward, 0);
 
       return {
         ...fac,
-        unitsCount: deptCount,
-        total: list.length,
-        target,
-        participation,
-        accepted,
-        pending,
+        unitsCount: summary.deptCount,
+        activeDeptCount: summary.activeDeptCount,
+        total: summary.totalSubmitted,
+        target: summary.totalTarget,
+        sumOfDeptParticipation: summary.sumOfDeptParticipation,
+        participation: summary.avgParticipation,
+        accepted: summary.accepted,
+        pending: summary.pending,
         reward
       };
     });
@@ -281,14 +300,20 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
         const submissions = filteredKaizens.filter(
           (k) => k.factory === factory && k.department === dept
         ).length;
-        const target = 4 * monthsCount * (user.role === 'ADMIN' ? locationMultiplier : 1);
+        const target =
+          MONTHLY_DEPT_KAIZEN_TARGET *
+          monthsCount *
+          (user.role === 'ADMIN' ? locationMultiplier : 1);
+        const exactPct = target > 0 ? (submissions / target) * 100 : 0;
         return {
           name: dept,
           submissions,
-          participation: Math.round(target > 0 ? (submissions / target) * 100 : 0)
+          target,
+          exactPct,
+          participation: Math.round(exactPct)
         };
       })
-      .sort((a, b) => b.participation - a.participation);
+      .sort((a, b) => b.exactPct - a.exactPct || b.submissions - a.submissions);
   };
 
   const lifestyleParticipationData = useMemo(
@@ -301,7 +326,25 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
     [filteredKaizens, selectedMonth, selectedDept, activeMonthsInSystem, activeFacilityUnits, user]
   );
 
-  // Monthly Trend synced with filters
+  const lifestyleAvgPct = useMemo(
+    () =>
+      lifestyleParticipationData.length > 0
+        ? lifestyleParticipationData.reduce((s, d) => s + d.exactPct, 0) /
+          lifestyleParticipationData.length
+        : 0,
+    [lifestyleParticipationData]
+  );
+
+  const moltyAvgPct = useMemo(
+    () =>
+      moltyParticipationData.length > 0
+        ? moltyParticipationData.reduce((s, d) => s + d.exactPct, 0) /
+          moltyParticipationData.length
+        : 0,
+    [moltyParticipationData]
+  );
+
+  // Monthly Trend synced with filters (includes per-month Dept Participation % for dept users)
   const monthlyTrendData = useMemo(() => {
     if (activeMonthsInSystem.length === 0) return [];
     const recentMonths = activeMonthsInSystem.slice(-6);
@@ -315,9 +358,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
           total: monthRows.length
         };
       }
+      const deptPct =
+        user.role === 'DEPARTMENT'
+          ? Math.round((monthRows.length / MONTHLY_DEPT_KAIZEN_TARGET) * 100)
+          : undefined;
       return {
         name: m,
-        count: monthRows.length
+        count: monthRows.length,
+        deptPct
       };
     });
   }, [filteredKaizens, activeMonthsInSystem, selectedFactory, user.role]);
@@ -459,9 +507,19 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
         </div>
 
         <div className="bg-white p-6 border border-slate-200 rounded-xl">
-          <p className="text-xs font-bold text-slate-500 mb-1">Participation Rate</p>
+          <p className="text-xs font-bold text-slate-500 mb-1">
+            {user.role === 'ADMIN' ? 'Avg Participation Rate' : 'Department Participation'}
+          </p>
           <p className="text-3xl font-extrabold text-blue-700 tabular-nums">{stats.participation.toFixed(1)}%</p>
-          <p className="text-xs font-medium text-slate-500 mt-2 tabular-nums">Target: {stats.target} Kaizens</p>
+          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
+            <div
+              className={`h-full transition-all ${stats.participation >= 100 ? 'bg-emerald-500' : 'bg-blue-600'}`}
+              style={{ width: `${Math.min(100, stats.participation)}%` }}
+            />
+          </div>
+          <p className="text-xs font-medium text-slate-500 mt-1.5 tabular-nums">
+            {stats.total} / {stats.target} Kaizens · Target {MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo
+          </p>
         </div>
 
         <div className="bg-white p-6 border border-slate-200 rounded-xl">
@@ -530,6 +588,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
+                {moltyLocationComparison.map((loc) => (
+                  <span
+                    key={`mf-avg-${loc.name}`}
+                    className="px-2.5 py-1 rounded-md bg-sky-50 border border-sky-200 text-sky-900 font-bold"
+                  >
+                    {loc.name} Avg: <strong className="text-sky-700">{loc.participation}%</strong>
+                  </span>
+                ))}
+              </div>
             </div>
           )}
 
@@ -567,12 +635,22 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
+                  {lifestyleLocationComparison.map((loc) => (
+                    <span
+                      key={`ls-avg-${loc.name}`}
+                      className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-900 font-bold"
+                    >
+                      {loc.name} Avg: <strong className="text-blue-700">{loc.participation}%</strong>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
         </div>
       )}
 
-      {/* Facility Segregated Comparison Strip */}
+      {/* Facility Segregated Average Participation Comparison Strip */}
       {user.role === 'ADMIN' && (
         <div
           className={`grid grid-cols-1 gap-4 ${
@@ -593,20 +671,35 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
               }}
               className="bg-white p-5 rounded-xl border border-slate-200 hover:border-blue-600 text-left transition-all group"
             >
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 group-hover:text-blue-700 transition-colors">
+              <div className="flex items-start justify-between gap-3 mb-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 group-hover:text-blue-700 transition-colors truncate">
                     {fc.location} · {fc.factory}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    {fc.unitsCount} Sections · Target {fc.target}
+                    {fc.unitsCount} Sections · Target {fc.target} ({MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo)
                   </p>
                 </div>
-                <span className="text-base font-extrabold text-blue-700 tabular-nums shrink-0">
-                  {fc.participation.toFixed(1)}%
-                </span>
+                <div className="text-right shrink-0 tabular-nums">
+                  <span className="text-base font-extrabold text-blue-700 block leading-tight">
+                    {fc.participation.toFixed(1)}%
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Factory Avg
+                  </span>
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 text-xs tabular-nums">
+              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-2">
+                <div
+                  className={`h-full transition-all ${fc.participation >= 100 ? 'bg-emerald-500' : 'bg-blue-600'}`}
+                  style={{ width: `${Math.min(100, fc.participation)}%` }}
+                />
+              </div>
+              <p className="text-[10px] font-mono text-slate-400 tabular-nums mb-2.5">
+                Σ {fc.sumOfDeptParticipation.toFixed(0)}% ÷ {fc.unitsCount}{' '}
+                {fc.unitsCount === 1 ? 'dept' : 'depts'} = {fc.participation.toFixed(1)}% ({fc.activeDeptCount}/{fc.unitsCount} active)
+              </p>
+              <div className="grid grid-cols-4 gap-2 pt-2.5 border-t border-slate-100 text-xs tabular-nums">
                 <div>
                   <span className="block text-[11px] text-slate-400">Received</span>
                   <span className="font-bold text-slate-900">{fc.total}</span>
@@ -629,20 +722,40 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
         </div>
       )}
 
+      {/* Monthly Factory Average Participation Comparison (Admin: Super Admin & Location/Factory Admin) */}
+      {user.role === 'ADMIN' && (
+        <MonthlyFactoryParticipationCard
+          kaizens={rankedKaizens}
+          facilities={activeFacilityUnits}
+          activeMonths={activeMonthsInSystem}
+          selectedMonth={selectedMonth}
+          selectedDept={selectedDept}
+          title={
+            userIsSuperAdmin
+              ? 'Monthly Factory Average Participation Comparison (All Pakistan)'
+              : `${user.location} Factories — Monthly Average Participation Comparison`
+          }
+          subtitle={`Each dept target = ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens/month (e.g., 2/4 = 50%) · Factory Avg % = Sum of all dept % ÷ No. of depts`}
+        />
+      )}
+
       {/* Section-Wise Participation Charts (Synced with Filters) */}
       {user.role === 'ADMIN' && selectedFactory === 'All' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {selectedLocation !== Location.MIRPUR && (
             <div className="lg:col-span-7 bg-white p-6 border border-slate-200 rounded-xl">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">
                     Master Lifestyle Pvt. Ltd. — Section Participation
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {FURNITURE_DEPARTMENTS.length} Sections ({selectedLocation === 'All' ? 'Karachi & Lahore' : selectedLocation}) · Goal 100%
+                    {FURNITURE_DEPARTMENTS.length} Sections ({selectedLocation === 'All' ? 'Karachi & Lahore' : selectedLocation}) · Target {MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo
                   </p>
                 </div>
+                <span className="text-xs font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md tabular-nums shrink-0">
+                  Avg {lifestyleAvgPct.toFixed(1)}%
+                </span>
               </div>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
@@ -650,8 +763,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="name" fontSize={10} fontWeight={600} interval={0} angle={-25} textAnchor="end" height={48} />
                     <YAxis fontSize={10} unit="%" />
-                    <Tooltip formatter={(value: any) => [`${value}%`, 'Participation']} />
+                    <Tooltip
+                      formatter={(value: any, _name: any, item: any) => [
+                        `${value}% (${item?.payload?.submissions ?? 0}/${item?.payload?.target ?? MONTHLY_DEPT_KAIZEN_TARGET} Kaizens)`,
+                        'Participation'
+                      ]}
+                    />
                     <ReferenceLine y={100} stroke="#10b981" strokeDasharray="4 4" />
+                    {lifestyleAvgPct > 0 && (
+                      <ReferenceLine y={Number(lifestyleAvgPct.toFixed(1))} stroke="#f59e0b" strokeDasharray="3 3" />
+                    )}
                     <Bar dataKey="participation" name="Participation %" radius={[4, 4, 0, 0]}>
                       {lifestyleParticipationData.map((entry, index) => (
                         <Cell key={`ls-${index}`} fill={entry.participation >= 100 ? '#10b981' : '#1d4ed8'} />
@@ -665,15 +786,18 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
           )}
 
           <div className={`${selectedLocation === Location.MIRPUR ? 'lg:col-span-12' : 'lg:col-span-5'} bg-white p-6 border border-slate-200 rounded-xl`}>
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900">
                   Master Molty Foam — Section Participation
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {MOLTY_FOAM_DEPARTMENTS.length} Sections ({selectedLocation === 'All' ? 'Karachi, Lahore & Mirpur' : selectedLocation}) · Goal 100%
+                  {MOLTY_FOAM_DEPARTMENTS.length} Sections ({selectedLocation === 'All' ? 'Karachi, Lahore & Mirpur' : selectedLocation}) · Target {MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo
                 </p>
               </div>
+              <span className="text-xs font-extrabold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-md tabular-nums shrink-0">
+                Avg {moltyAvgPct.toFixed(1)}%
+              </span>
             </div>
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
@@ -681,8 +805,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                   <XAxis dataKey="name" fontSize={10} fontWeight={600} interval={0} angle={-15} textAnchor="end" height={48} />
                   <YAxis fontSize={10} unit="%" />
-                  <Tooltip formatter={(value: any) => [`${value}%`, 'Participation']} />
+                  <Tooltip
+                    formatter={(value: any, _name: any, item: any) => [
+                      `${value}% (${item?.payload?.submissions ?? 0}/${item?.payload?.target ?? MONTHLY_DEPT_KAIZEN_TARGET} Kaizens)`,
+                      'Participation'
+                    ]}
+                  />
                   <ReferenceLine y={100} stroke="#10b981" strokeDasharray="4 4" />
+                  {moltyAvgPct > 0 && (
+                    <ReferenceLine y={Number(moltyAvgPct.toFixed(1))} stroke="#f59e0b" strokeDasharray="3 3" />
+                  )}
                   <Bar dataKey="participation" name="Participation %" radius={[4, 4, 0, 0]} barSize={38}>
                     {moltyParticipationData.map((entry, index) => (
                       <Cell key={`mf-${index}`} fill={entry.participation >= 100 ? '#10b981' : '#0284c7'} />
@@ -696,15 +828,24 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
         </div>
       ) : (
         <div className="bg-white p-6 border border-slate-200 rounded-xl">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">
                 {selectedDept === 'All'
                   ? `${selectedFactory} — Section Wise Participation`
                   : `${selectedDept} Participation Performance`}
               </h3>
-              <p className="text-xs text-slate-500">Target: 100% (4 Kaizens / Month per Section)</p>
+              <p className="text-xs text-slate-500">
+                Target: 100% ({MONTHLY_DEPT_KAIZEN_TARGET} Kaizens / Month per Section · e.g., 2/{MONTHLY_DEPT_KAIZEN_TARGET} = 50%)
+              </p>
             </div>
+            <span className="text-xs font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md tabular-nums shrink-0">
+              {selectedDept === 'All' ? 'Factory Avg ' : ''}
+              {((user.role === 'ADMIN' ? selectedFactory : user.factory) === Factory.MASTER_MOLTY_FOAM
+                ? moltyAvgPct
+                : lifestyleAvgPct
+              ).toFixed(1)}%
+            </span>
           </div>
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
@@ -719,7 +860,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                 <XAxis dataKey="name" fontSize={10} fontWeight={600} interval={0} angle={-18} textAnchor="end" height={44} />
                 <YAxis fontSize={10} unit="%" />
-                <Tooltip formatter={(value: any) => [`${value}%`, 'Participation']} />
+                <Tooltip
+                  formatter={(value: any, _name: any, item: any) => [
+                    `${value}% (${item?.payload?.submissions ?? 0}/${item?.payload?.target ?? MONTHLY_DEPT_KAIZEN_TARGET} Kaizens)`,
+                    'Participation'
+                  ]}
+                />
                 <ReferenceLine y={100} stroke="#10b981" strokeDasharray="4 4" />
                 <Bar dataKey="participation" name="Participation %" radius={[4, 4, 0, 0]} maxBarSize={56}>
                   {((user.role === 'ADMIN' ? selectedFactory : user.factory) === Factory.MASTER_MOLTY_FOAM
@@ -774,6 +920,22 @@ const Dashboard: React.FC<DashboardProps> = ({ user, kaizens, onNavigateTab }) =
               </div>
             )}
           </div>
+          {user.role === 'DEPARTMENT' && monthlyTrendData.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-2 text-[11px] tabular-nums">
+              {monthlyTrendData.map((row: any) => (
+                <span
+                  key={`dept-m-${row.name}`}
+                  className={`px-2.5 py-1 rounded-md border font-bold ${
+                    (row.deptPct ?? 0) >= 100
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  {row.name}: {row.count}/{MONTHLY_DEPT_KAIZEN_TARGET} ({row.deptPct ?? 0}%)
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="bg-white p-6 border border-slate-200 rounded-xl">

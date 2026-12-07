@@ -7,8 +7,11 @@ import {
   Factory,
   LOCATION_FACTORIES,
   FACTORY_DEPARTMENTS,
-  MOLTY_FOAM_DEPARTMENTS
+  MOLTY_FOAM_DEPARTMENTS,
+  DEFAULT_DEPARTMENT_PASSWORD,
+  buildDepartmentAccountId
 } from '../types';
+import { fetchDepartmentPassword } from '../utils/departmentPasswords';
 import TrademarkStamp from './TrademarkStamp';
 
 interface LoginProps {
@@ -22,10 +25,10 @@ const MOLTY_ALIASES: Record<string, string> = {
   'spring section': 'Spring Section',
   'rebound': 'Rebound Section',
   'rebound section': 'Rebound Section',
-  'uncver': 'Uncver Section',
-  'uncver section': 'Uncver Section',
-  'uncover': 'Uncver Section',
-  'uncover section': 'Uncver Section',
+  'uncver': 'Uncover Section',
+  'uncver section': 'Uncover Section',
+  'uncover': 'Uncover Section',
+  'uncover section': 'Uncover Section',
   'accessories': 'Accessories Section',
   'accessories section': 'Accessories Section'
 };
@@ -89,6 +92,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [sectionInput, setSectionInput] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
 
   const availableFactories = LOCATION_FACTORIES[selectedLocation];
   const availableUnits = FACTORY_DEPARTMENTS[selectedFactory];
@@ -117,8 +121,9 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
     setError('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAuthenticating) return;
     setError('');
 
     const normalizedInput = sectionInput.trim();
@@ -168,23 +173,54 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
       deptMatch = availableUnits.find((d) => d.toLowerCase() === normalizedId);
     }
 
-    if (deptMatch && password === '123') {
-      const locSlug = selectedLocation.toLowerCase();
-      const facSlug = selectedFactory === Factory.MASTER_MOLTY_FOAM ? 'molty' : 'lifestyle';
-      onLogin({
-        id: `${locSlug}_${facSlug}_${deptMatch.toLowerCase().replace(/\s+/g, '_')}`,
-        name: deptMatch,
-        role: 'DEPARTMENT',
-        department: deptMatch,
-        location: selectedLocation,
-        factory: selectedFactory
-      });
+    if (!deptMatch) {
+      setError(
+        `Section not found for ${selectedLocation} · ${selectedFactory}. Please choose your valid section.`
+      );
       return;
     }
 
-    setError(
-      `Authentication failed for ${selectedLocation} · ${selectedFactory}. Verify your Section and Password.`
-    );
+    setIsAuthenticating(true);
+    try {
+      const savedRecord = await fetchDepartmentPassword(
+        selectedLocation,
+        selectedFactory,
+        deptMatch
+      );
+      const expectedPassword = savedRecord?.password || DEFAULT_DEPARTMENT_PASSWORD;
+      const isDefaultActive = savedRecord
+        ? savedRecord.isDefault || expectedPassword === DEFAULT_DEPARTMENT_PASSWORD
+        : true;
+
+      if (password === expectedPassword) {
+        onLogin({
+          id: buildDepartmentAccountId(selectedLocation, selectedFactory, deptMatch),
+          name: deptMatch,
+          role: 'DEPARTMENT',
+          department: deptMatch,
+          location: selectedLocation,
+          factory: selectedFactory,
+          mustChangePassword: isDefaultActive || password === DEFAULT_DEPARTMENT_PASSWORD,
+          activePassword: expectedPassword
+        });
+        return;
+      }
+
+      if (!isDefaultActive && password === DEFAULT_DEPARTMENT_PASSWORD) {
+        setError(
+          `${deptMatch} (${selectedLocation}) has already set a unique password. Enter your updated department password, or contact Super Admin (AM Opex) to reset it.`
+        );
+        return;
+      }
+
+      setError(
+        `Incorrect password for ${selectedLocation} · ${selectedFactory} · ${deptMatch}.`
+      );
+    } catch {
+      setError('Unable to verify department credentials. Please check your connection and try again.');
+    } finally {
+      setIsAuthenticating(false);
+    }
   };
 
   return (
@@ -519,16 +555,26 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
 
             <button
               type="submit"
-              className="w-full bg-slate-900 hover:bg-blue-800 text-white text-xs font-bold uppercase tracking-wider py-3.5 px-4 rounded-lg transition-all shadow-sm active:scale-[0.99] flex items-center justify-center gap-2"
+              disabled={isAuthenticating}
+              className="w-full bg-slate-900 hover:bg-blue-800 text-white text-xs font-bold uppercase tracking-wider py-3.5 px-4 rounded-lg transition-all shadow-sm active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <span>
-                {loginMode === 'ADMIN'
-                  ? adminScope === 'ALL'
-                    ? 'Open Super Admin Portal'
-                    : `Open ${adminScope} Admin Portal`
-                  : 'Sign In to Section Portal'}
-              </span>
-              <ChevronRight className="w-4 h-4" />
+              {isAuthenticating ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white/25 border-t-white rounded-full animate-spin" />
+                  <span>Verifying Credentials...</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {loginMode === 'ADMIN'
+                      ? adminScope === 'ALL'
+                        ? 'Open Super Admin Portal'
+                        : `Open ${adminScope} Admin Portal`
+                      : 'Sign In to Section Portal'}
+                  </span>
+                  <ChevronRight className="w-4 h-4" />
+                </>
+              )}
             </button>
 
             <div className="pt-4 border-t border-slate-100 text-center space-y-1.5">
