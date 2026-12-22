@@ -1,24 +1,31 @@
 import React, { useState, useMemo } from 'react';
 import {
   Location,
-  LOCATIONS,
   Factory,
-  LOCATION_FACTORIES,
-  FACTORY_DEPARTMENTS,
   Kaizen,
   KaizenType,
   KaizenStatus,
-  MONTHS
+  MONTHS,
+  SystemConfig,
+  WorkforceType
 } from '../types';
+import {
+  DEFAULT_SYSTEM_CONFIG,
+  getConfigDepartmentsForFactory,
+  getConfigFactoriesForLocation,
+  getConfigLocations
+} from '../utils/systemConfig';
 import { db } from '../firebase';
 import { buildKaizenIdPrefix, generateNextKaizenId } from '../utils/kaizenScoring';
 import TrademarkStamp from './TrademarkStamp';
+import { Languages } from 'lucide-react';
 
 interface KaizenFormProps {
-  location?: Location;
-  factory?: Factory;
+  location?: string;
+  factory?: string;
   department?: string;
   allowFacilitySelection?: boolean;
+  systemConfig?: SystemConfig;
   onSubmit: (kaizen: Kaizen) => Promise<void> | void;
 }
 
@@ -36,22 +43,29 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
   factory: initialFactory,
   department: initialDepartment,
   allowFacilitySelection = false,
+  systemConfig,
   onSubmit
 }) => {
-  const [selectedLocation, setSelectedLocation] = useState<Location | ''>(
-    initialLocation || (allowFacilitySelection ? '' : Location.KARACHI)
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const locationList = useMemo(() => getConfigLocations(activeConfig), [activeConfig]);
+
+  const [selectedLocation, setSelectedLocation] = useState<string>(
+    initialLocation || (allowFacilitySelection ? '' : locationList[0] || Location.KARACHI)
   );
-  const [selectedFactory, setSelectedFactory] = useState<Factory | ''>(
-    initialFactory || (allowFacilitySelection ? '' : Factory.MASTER_LIFESTYLE)
+  const [selectedFactory, setSelectedFactory] = useState<string>(
+    initialFactory || (allowFacilitySelection ? '' : activeConfig.factories[0]?.name || Factory.MASTER_LIFESTYLE)
   );
   const [selectedDepartment, setSelectedDepartment] = useState<string>(
     initialDepartment || ''
   );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitStatusText, setSubmitStatusText] = useState('');
   const [submitError, setSubmitError] = useState('');
+  const [translationError, setTranslationError] = useState('');
   const [formData, setFormData] = useState({
     initiator: '',
+    workforceType: 'Blue Collar' as WorkforceType,
     presentationDate: new Date().toISOString().split('T')[0],
     type: KaizenType.IMPLEMENTED,
     month: getDefaultMonth(),
@@ -71,24 +85,23 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
 
   const availableFactories = useMemo(() => {
     if (!selectedLocation) return [];
-    return LOCATION_FACTORIES[selectedLocation];
-  }, [selectedLocation]);
+    return getConfigFactoriesForLocation(selectedLocation, activeConfig);
+  }, [selectedLocation, activeConfig]);
 
   const availableSections = useMemo(() => {
     if (!selectedFactory) return [];
-    return FACTORY_DEPARTMENTS[selectedFactory] || [];
-  }, [selectedFactory]);
+    return getConfigDepartmentsForFactory(selectedFactory, activeConfig);
+  }, [selectedFactory, activeConfig]);
 
-  const handleLocationSelect = (loc: Location | '') => {
+  const handleLocationSelect = (loc: string) => {
     setSelectedLocation(loc);
     if (!loc) {
       setSelectedFactory('');
       setSelectedDepartment('');
       return;
     }
-    const factories = LOCATION_FACTORIES[loc];
+    const factories = getConfigFactoriesForLocation(loc, activeConfig);
     if (factories.length === 1) {
-      // Mirpur has only Master Molty Foam
       setSelectedFactory(factories[0]);
       setSelectedDepartment('');
     } else if (selectedFactory && factories.includes(selectedFactory)) {
@@ -99,36 +112,47 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
     }
   };
 
-  const handleFactorySelect = (fac: Factory | '') => {
+  const handleFactorySelect = (fac: string) => {
     setSelectedFactory(fac);
     setSelectedDepartment('');
   };
 
   const idPrefixPreview = useMemo(() => {
     if (!selectedLocation || !selectedFactory || !selectedDepartment) return '';
-    return `${buildKaizenIdPrefix(selectedLocation, selectedFactory, selectedDepartment, formData.month)}###`;
-  }, [selectedLocation, selectedFactory, selectedDepartment, formData.month]);
+    return `${buildKaizenIdPrefix(selectedLocation, selectedFactory, selectedDepartment, formData.month, activeConfig)}###`;
+  }, [selectedLocation, selectedFactory, selectedDepartment, formData.month, activeConfig]);
 
   const compressImage = (base64: string): Promise<string> => {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.src = base64;
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > MAX_WIDTH) {
-          height *= MAX_WIDTH / width;
-          width = MAX_WIDTH;
+        const maxSideSteps = [720, 620, 520];
+        const qualitySteps = [0.64, 0.52, 0.42];
+        let best = '';
+        for (let i = 0; i < maxSideSteps.length; i += 1) {
+          const MAX_SIDE = maxSideSteps[i];
+          const quality = qualitySteps[i];
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+          if (width > MAX_SIDE || height > MAX_SIDE) {
+            const ratio = Math.min(MAX_SIDE / width, MAX_SIDE / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+          }
+          best = canvas.toDataURL('image/jpeg', quality);
+          if (best.length <= 380000) break;
         }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
+        resolve(best.slice(0, 440000));
       };
       img.onerror = () => reject(new Error('Unsupported or unreadable image format. Please select a JPG or PNG photo.'));
     });
@@ -155,8 +179,7 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performSubmission = async (skipTranslation: boolean) => {
     if (isSubmitting) return;
 
     if (!selectedLocation || !selectedFactory || !selectedDepartment) {
@@ -165,23 +188,62 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
     }
 
     setSubmitError('');
+    setTranslationError('');
     setIsSubmitting(true);
 
     try {
+      let finalProblem = formData.problem.trim().slice(0, 10000);
+      let finalSolution = formData.solution.trim().slice(0, 10000);
+      let finalChallenges = formData.challenges.trim().slice(0, 5000);
+
+      if (!skipTranslation) {
+        setSubmitStatusText('Converting Urdu / Roman Urdu to English...');
+        const translateRes = await fetch('/api/translate-kaizen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            problem: finalProblem,
+            solution: finalSolution,
+            challenges: finalChallenges
+          })
+        });
+
+        if (!translateRes.ok) {
+          const errPayload = (await translateRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(
+            `TRANSLATE_FAILED:${errPayload.error || 'Auto-translation is temporarily unavailable.'}`
+          );
+        }
+
+        const translatedData = (await translateRes.json()) as {
+          problem?: string;
+          solution?: string;
+          challenges?: string;
+        };
+        if (translatedData.problem) finalProblem = translatedData.problem.trim().slice(0, 10000);
+        if (translatedData.solution) finalSolution = translatedData.solution.trim().slice(0, 10000);
+        if (typeof translatedData.challenges === 'string') {
+          finalChallenges = translatedData.challenges.trim().slice(0, 5000);
+        }
+      }
+
+      setSubmitStatusText('Assigning ID & Saving to Cloud...');
       const generatedId = await generateNextKaizenId(
         db,
         selectedLocation,
         selectedFactory,
         selectedDepartment,
-        formData.month
+        formData.month,
+        activeConfig
       );
 
       const newKaizen: Kaizen = {
         ...formData,
         initiator: formData.initiator.trim().slice(0, 100),
-        problem: formData.problem.trim().slice(0, 10000),
-        solution: formData.solution.trim().slice(0, 10000),
-        challenges: formData.challenges.trim().slice(0, 5000),
+        workforceType: formData.workforceType,
+        problem: finalProblem,
+        solution: finalSolution,
+        challenges: finalChallenges,
         id: generatedId,
         location: selectedLocation,
         factory: selectedFactory,
@@ -190,16 +252,27 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
         status: KaizenStatus.PENDING,
         reward: 0,
         feedback: '',
-        beforeImg: images.before.slice(0, 900000),
-        afterImg: images.after.slice(0, 900000)
+        beforeImg: images.before.slice(0, 440000),
+        afterImg: images.after.slice(0, 440000)
       };
 
       await onSubmit(newKaizen);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to save submission. Please check connection.');
+      const msg = err instanceof Error ? err.message : 'Unable to save submission. Please check connection.';
+      if (msg.startsWith('TRANSLATE_FAILED:')) {
+        setTranslationError(msg.replace('TRANSLATE_FAILED:', '').trim());
+      } else {
+        setSubmitError(msg);
+      }
     } finally {
       setIsSubmitting(false);
+      setSubmitStatusText('');
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSubmission(false);
   };
 
   return (
@@ -220,7 +293,9 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
           </p>
         </div>
         <div className="text-left sm:text-right">
-          <span className="text-xs text-slate-400 font-medium block">Target: 4 Kaizens / Month</span>
+          <span className="text-xs text-slate-400 font-medium block">
+            Target: {activeConfig.monthlyDeptTarget} Kaizens / Month
+          </span>
           {idPrefixPreview && (
             <span className="text-[11px] font-mono text-blue-300 font-semibold">
               ID Format: {idPrefixPreview}
@@ -233,6 +308,32 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
         {submitError && (
           <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-xs font-semibold">
             {submitError}
+          </div>
+        )}
+        {translationError && (
+          <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3.5 rounded-lg text-xs space-y-2.5">
+            <p className="font-bold">Could not auto-translate to English: {translationError}</p>
+            <p className="text-amber-900">
+              You can retry translation or submit your original text as written.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => performSubmission(false)}
+                disabled={isSubmitting}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-blue-800 text-white rounded-md font-bold transition-colors disabled:opacity-50"
+              >
+                Retry Translation &amp; Submit
+              </button>
+              <button
+                type="button"
+                onClick={() => performSubmission(true)}
+                disabled={isSubmitting}
+                className="px-3 py-1.5 bg-white hover:bg-amber-100 border border-amber-400 text-amber-950 rounded-md font-bold transition-colors disabled:opacity-50"
+              >
+                Submit Original Text
+              </button>
+            </div>
           </div>
         )}
 
@@ -260,7 +361,7 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none"
                 >
                   <option value="">Select Location...</option>
-                  {LOCATIONS.map((loc) => (
+                  {locationList.map((loc) => (
                     <option key={loc} value={loc}>
                       {loc}
                     </option>
@@ -345,8 +446,12 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
               onChange={(e) => setFormData({ ...formData, type: e.target.value as KaizenType })}
               className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 focus:bg-white outline-none"
             >
-              <option value={KaizenType.IMPLEMENTED}>Implemented (Final Phase — 200 PKR Base + Position Eligible)</option>
-              <option value={KaizenType.IDEA}>Idea (Draft Phase — 50 PKR Base)</option>
+              <option value={KaizenType.IMPLEMENTED}>
+                Implemented (Final Phase — {activeConfig.awards.acceptedImplementedBase} PKR Base + Position Eligible)
+              </option>
+              <option value={KaizenType.IDEA}>
+                Idea (Draft Phase — {activeConfig.awards.acceptedIdeaBase} PKR Base)
+              </option>
             </select>
           </div>
           <div>
@@ -363,9 +468,40 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
               ))}
             </select>
           </div>
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-slate-600 mb-2">Workforce Category</label>
+            <div className="grid grid-cols-2 gap-3">
+              {(['Blue Collar', 'White Collar'] as const).map((wf) => {
+                const active = formData.workforceType === wf;
+                return (
+                  <button
+                    key={wf}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, workforceType: wf })}
+                    className={`px-4 py-2.5 rounded-lg border text-xs font-bold transition-all text-left flex items-center justify-between ${
+                      active
+                        ? 'border-blue-700 bg-blue-50 text-blue-900 ring-1 ring-blue-700'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    <span>{wf}</span>
+                    <span className="text-[11px] font-normal text-slate-500">
+                      {wf === 'Blue Collar' ? 'Operator / Worker' : 'Staff / Officer'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="space-y-6">
+          <div className="bg-blue-50/70 border border-blue-200 rounded-lg px-4 py-2.5 flex items-start gap-2.5 text-xs text-blue-950">
+            <Languages className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              You can write in <strong>English</strong>, <strong>Urdu (اردو)</strong>, or <strong>Roman Urdu</strong> — descriptions automatically convert into clear industrial English when submitted.
+            </p>
+          </div>
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-2">Problem Statement</label>
             <textarea
@@ -476,7 +612,7 @@ const KaizenForm: React.FC<KaizenFormProps> = ({
           {isSubmitting ? (
             <>
               <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-              <span>Assigning ID & Saving to Cloud...</span>
+              <span>{submitStatusText || 'Assigning ID & Saving to Cloud...'}</span>
             </>
           ) : (
             'Submit Kaizen Proposal'

@@ -2,25 +2,15 @@
   "entities": {
     "Kaizen": {
       "title": "Kaizen",
-      "description": "A Kaizen submission for process improvement across Master Group of Industries factories in Karachi, Lahore, and Mirpur",
+      "description": "A Kaizen submission for process improvement across Master Group of Industries factories",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "location": {
-          "type": "string",
-          "enum": ["Karachi", "Lahore", "Mirpur"]
-        },
-        "factory": {
-          "type": "string",
-          "enum": [
-            "Master Lifestyle Pvt. Ltd.",
-            "Master Molty Foam",
-            "Karachi Furniture Factory",
-            "Karachi Molty Foam Port Qasim"
-          ]
-        },
-        "department": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "factory": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
         "initiator": { "type": "string", "maxLength": 100 },
+        "workforceType": { "type": "string", "enum": ["Blue Collar", "White Collar", ""] },
         "submissionDate": { "type": "string", "maxLength": 40 },
         "presentationDate": { "type": "string", "maxLength": 40 },
         "type": { "type": "string", "enum": ["Idea", "Implemented"] },
@@ -46,18 +36,7 @@
         "evaluation": {
           "type": "object",
           "properties": {
-            "scores": {
-              "type": "object",
-              "properties": {
-                "problemIdentification": { "type": "number" },
-                "rootCauseAnalysis": { "type": "number" },
-                "creativityInnovation": { "type": "number" },
-                "impactOnResults": { "type": "number" },
-                "sustainability": { "type": "number" },
-                "employeeInvolvement": { "type": "number" },
-                "abilityToYokoten": { "type": "number" }
-              }
-            },
+            "scores": { "type": "object" },
             "aggregateScore": { "type": "number" },
             "percentage": { "type": "number" },
             "evaluatedAt": { "type": "string", "maxLength": 40 }
@@ -79,20 +58,38 @@
       },
       "required": ["permanentBaseUrl"]
     },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Dynamic Super Admin configuration for locations, factories, sections, monthly target, awards, and scoring criteria",
+      "type": "object",
+      "properties": {
+        "locations": { "type": "array" },
+        "factories": { "type": "array" },
+        "monthlyDeptTarget": { "type": "number" },
+        "awards": {
+          "type": "object",
+          "properties": {
+            "firstPlaceBonus": { "type": "number" },
+            "secondPlaceBonus": { "type": "number" },
+            "thirdPlaceBonus": { "type": "number" },
+            "acceptedImplementedBase": { "type": "number" },
+            "acceptedIdeaBase": { "type": "number" }
+          }
+        },
+        "criteria": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["locations", "factories", "monthlyDeptTarget", "awards", "criteria"]
+    },
     "DepartmentPassword": {
       "title": "DepartmentPassword",
       "description": "Per-location, factory, and section portal credential managed by each department and viewable by Super Admin",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "location": {
-          "type": "string",
-          "enum": ["Karachi", "Lahore", "Mirpur"]
-        },
-        "factory": {
-          "type": "string",
-          "enum": ["Master Lifestyle Pvt. Ltd.", "Master Molty Foam"]
-        },
+        "location": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "factory": { "type": "string", "minLength": 1, "maxLength": 100 },
         "department": { "type": "string", "minLength": 1, "maxLength": 100 },
         "password": { "type": "string", "minLength": 1, "maxLength": 64 },
         "isDefault": { "type": "boolean" },
@@ -100,20 +97,63 @@
         "updatedBy": { "type": "string", "maxLength": 100 }
       },
       "required": ["location", "factory", "department", "password", "isDefault", "updatedAt"]
+    },
+    "Suggestion": {
+      "title": "Suggestion",
+      "description": "App improvement suggestions and data correction feedback submitted by sections and location admins for Super Admin review",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "factory": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "areaOfImprovement": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currentBehavior": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "suggestedBehavior": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["New", "Reviewed", "Implemented", "Dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "submittedByRole": { "type": "string", "enum": ["DEPARTMENT", "ADMIN"] },
+        "submittedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["name", "location", "factory", "department", "areaOfImprovement", "currentBehavior", "suggestedBehavior", "status", "submittedByRole", "submittedAt"]
+    },
+    "PublishedResult": {
+      "title": "PublishedResult",
+      "description": "Tracks whether month-end 1st/2nd/3rd position results for a Location + Factory + Month have been finalized and published to section portals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "location": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "factory": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "month": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "published": { "type": "boolean" },
+        "publishedAt": { "type": "string", "maxLength": 40 },
+        "publishedBy": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["location", "factory", "month", "published", "publishedAt", "publishedBy"]
     }
   },
   "firestore": {
     "/kaizens": {
       "schema": "Kaizen",
-      "description": "Collection of all Kaizen submissions across Karachi, Lahore, and Mirpur factories"
+      "description": "Collection of all Kaizen submissions across all configured locations and factories"
     },
     "/settings": {
       "schema": "PortalSettings",
-      "description": "Singleton portal configuration storing permanent shopfloor QR link and live target URL"
+      "description": "Portal configuration documents: 'portal' (permanent QR target) and 'systemConfig' (dynamic org structure, targets, awards, criteria)"
     },
     "/departmentPasswords": {
       "schema": "DepartmentPassword",
       "description": "Saved portal passwords for every Location > Factory > Section unit"
+    },
+    "/suggestions": {
+      "schema": "Suggestion",
+      "description": "App improvement feedback and correction requests submitted to the Super Admin Suggestion Box"
+    },
+    "/publishedResults": {
+      "schema": "PublishedResult",
+      "description": "Month-end publish status controlling visibility of 1st/2nd/3rd positions on section portals"
     }
   }
 }

@@ -68,7 +68,7 @@ export async function exportKaizensWithPicturesExcel(
   allRankedKaizens: RankedKaizen[],
   monthFilter: string = 'All',
   filenamePrefix = 'Master_Group_Kaizen_Report',
-  scopedLocation: Location | 'ALL' = 'ALL'
+  scopedLocation: string = 'ALL'
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Master Group Kaizen Management System';
@@ -362,7 +362,7 @@ export async function exportKaizensWithPicturesExcel(
   );
 
   const facTitle = wsSections.addRow([
-    `FACTORY AVERAGE PARTICIPATION SUMMARY (${monthFilter === 'All' ? `All Active Months: ${activeMonthsCount}` : monthFilter}) · Target = ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens / Dept / Month`
+    `FACTORY OVERALL PARTICIPATION SUMMARY (${monthFilter === 'All' ? `All Active Months: ${activeMonthsCount}` : monthFilter}) · Target = ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens / Dept / Month`
   ]);
   facTitle.font = { bold: true, size: 11, color: { argb: 'FF0F172A' } };
 
@@ -372,8 +372,8 @@ export async function exportKaizensWithPicturesExcel(
     'No. of Depts',
     'Target (S×4×Mo)',
     'Total Submitted',
-    'Sum of Dept %',
-    'Factory Avg %',
+    'Formula',
+    'Factory Participation %',
     'Accepted',
     'Pending',
     'Rejected',
@@ -396,7 +396,7 @@ export async function exportKaizensWithPicturesExcel(
       summary.deptCount,
       summary.totalTarget,
       summary.totalSubmitted,
-      `${summary.sumOfDeptParticipation.toFixed(1)}%`,
+      `${summary.totalSubmitted}/${summary.totalTarget}`,
       `${summary.avgParticipation.toFixed(1)}%`,
       summary.accepted,
       summary.pending,
@@ -524,7 +524,7 @@ export function exportFinanceSummaryCsv(
   allRankedKaizens: RankedKaizen[],
   monthFilter: string = 'All',
   filenamePrefix = 'Master_Finance_Reward_Summary',
-  scopedLocation: Location | 'ALL' = 'ALL'
+  scopedLocation: string = 'ALL'
 ): void {
   const summaries = computeFacilityFinanceSummaries(allRankedKaizens, monthFilter).filter(
     (s) => scopedLocation === 'ALL' || s.location === scopedLocation

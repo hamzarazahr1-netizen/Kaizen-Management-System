@@ -1,21 +1,25 @@
 import React, { useState } from 'react';
-import { Building2, Lock, MapPin, UserCheck, ChevronRight, ShieldCheck } from 'lucide-react';
+import { Building2, Lock, MapPin, UserCheck, ChevronRight, ShieldCheck, Eye, EyeOff, Users, HelpCircle, Mail, Copy, Check, X, AlertCircle } from 'lucide-react';
 import {
   User,
   Location,
-  LOCATIONS,
   Factory,
-  LOCATION_FACTORIES,
-  FACTORY_DEPARTMENTS,
   MOLTY_FOAM_DEPARTMENTS,
   DEFAULT_DEPARTMENT_PASSWORD,
+  SystemConfig,
   buildDepartmentAccountId
 } from '../types';
+import {
+  DEFAULT_SYSTEM_CONFIG,
+  getConfigDepartmentsForFactory,
+  getConfigFactoriesForLocation
+} from '../utils/systemConfig';
 import { fetchDepartmentPassword } from '../utils/departmentPasswords';
 import TrademarkStamp from './TrademarkStamp';
 
 interface LoginProps {
   onLogin: (user: User) => void;
+  systemConfig?: SystemConfig;
 }
 
 const MOLTY_ALIASES: Record<string, string> = {
@@ -84,31 +88,58 @@ const ADMIN_ACCOUNTS: AdminAccountConfig[] = [
   }
 ];
 
-const Login: React.FC<LoginProps> = ({ onLogin }) => {
+const Login: React.FC<LoginProps> = ({ onLogin, systemConfig }) => {
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const availableLocationConfigs = activeConfig.locations;
+  const locationNames = availableLocationConfigs.map((l) => l.name);
+
   const [loginMode, setLoginMode] = useState<'SECTION' | 'ADMIN'>('SECTION');
   const [adminScope, setAdminScope] = useState<AdminScope>('ALL');
-  const [selectedLocation, setSelectedLocation] = useState<Location>(Location.KARACHI);
-  const [selectedFactory, setSelectedFactory] = useState<Factory>(Factory.MASTER_LIFESTYLE);
+  const [selectedLocation, setSelectedLocation] = useState<string>(locationNames[0] || Location.KARACHI);
+  const [selectedFactory, setSelectedFactory] = useState<string>(
+    getConfigFactoriesForLocation(locationNames[0] || Location.KARACHI, activeConfig)[0] ||
+      Factory.MASTER_LIFESTYLE
+  );
   const [sectionInput, setSectionInput] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotReason, setForgotReason] = useState<'wrong' | 'forgot'>('forgot');
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const availableFactories = LOCATION_FACTORIES[selectedLocation];
-  const availableUnits = FACTORY_DEPARTMENTS[selectedFactory];
+  const openHelpModal = (reason: 'wrong' | 'forgot') => {
+    setForgotReason(reason);
+    setCopiedEmail(false);
+    setShowForgotModal(true);
+  };
 
-  const handleLocationChange = (loc: Location) => {
+  const handleCopySupportEmail = async () => {
+    try {
+      await navigator.clipboard.writeText('hamza@master.com.pk');
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 2500);
+    } catch {
+      setCopiedEmail(false);
+    }
+  };
+
+  const availableFactories = getConfigFactoriesForLocation(selectedLocation, activeConfig);
+  const availableUnits = getConfigDepartmentsForFactory(selectedFactory, activeConfig);
+
+  const handleLocationChange = (loc: string) => {
     setSelectedLocation(loc);
-    const factoriesForLoc = LOCATION_FACTORIES[loc];
+    const factoriesForLoc = getConfigFactoriesForLocation(loc, activeConfig);
     const nextFactory = factoriesForLoc.includes(selectedFactory)
       ? selectedFactory
-      : factoriesForLoc[0];
+      : factoriesForLoc[0] || '';
     setSelectedFactory(nextFactory);
     setSectionInput('');
     setError('');
   };
 
-  const handleFactoryChange = (factory: Factory) => {
+  const handleFactoryChange = (factory: string) => {
     setSelectedFactory(factory);
     setSectionInput('');
     setError('');
@@ -160,6 +191,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
           activeAdminAccount ? activeAdminAccount.title : 'Admin Portal'
         }. Verify Admin ID and Password.`
       );
+      openHelpModal('wrong');
       return;
     }
 
@@ -167,6 +199,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
     let deptMatch: string | undefined;
     if (selectedFactory === Factory.MASTER_MOLTY_FOAM) {
       deptMatch =
+        availableUnits.find((d) => d.toLowerCase() === normalizedId) ||
         MOLTY_FOAM_DEPARTMENTS.find((d) => d.toLowerCase() === normalizedId) ||
         MOLTY_ALIASES[normalizedId];
     } else {
@@ -208,14 +241,16 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
 
       if (!isDefaultActive && password === DEFAULT_DEPARTMENT_PASSWORD) {
         setError(
-          `${deptMatch} (${selectedLocation}) has already set a unique password. Enter your updated department password, or contact Super Admin (AM Opex) to reset it.`
+          `${deptMatch} (${selectedLocation}) has already set a unique password. Enter your updated department password, or contact your Department Head / Lean Department.`
         );
+        openHelpModal('wrong');
         return;
       }
 
       setError(
         `Incorrect password for ${selectedLocation} · ${selectedFactory} · ${deptMatch}.`
       );
+      openHelpModal('wrong');
     } catch {
       setError('Unable to verify department credentials. Please check your connection and try again.');
     } finally {
@@ -224,51 +259,66 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-900 p-4 md:p-8 text-slate-900">
-      <div className="w-full max-w-5xl bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-800 grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Brand & Pakistan Operations Context */}
-        <div className="lg:col-span-5 bg-[#f4f5f6] border-b lg:border-b-0 lg:border-r border-slate-200 p-8 flex flex-col justify-between">
-          <div>
-            <div className="mb-7 flex items-center gap-4">
+    <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4 md:p-8 text-slate-900">
+      <div className="w-full max-w-6xl bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-800 grid grid-cols-1 lg:grid-cols-12 animate-fade-in-up">
+        {/* Left Entrance Panel — Clear Master OffiSys Showroom Photo */}
+        <div className="relative lg:col-span-5 bg-slate-900 text-white border-b lg:border-b-0 lg:border-r border-slate-800 p-8 md:p-9 flex flex-col justify-between overflow-hidden min-h-[380px]">
+          <img
+            src="/assets/aistudio/image_537346f6.png"
+            alt="Master OffiSys Showroom"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-100 pointer-events-none select-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-b from-slate-950/65 via-slate-950/20 to-slate-950/90 pointer-events-none"
+          />
+
+          <div className="relative z-10">
+            <div className="mb-5 inline-flex items-center gap-4 bg-white/95 px-4 py-2.5 rounded-xl shadow-lg">
               <img
                 src="/assets/aistudio/Master_Furnishings_68c64c06.jpeg"
                 alt="Master Furnishings"
-                className="h-14 w-auto object-contain mix-blend-multiply"
+                className="h-10 sm:h-11 w-auto object-contain mix-blend-multiply"
                 referrerPolicy="no-referrer"
               />
-              <div className="h-12 w-px bg-slate-300 shrink-0" aria-hidden="true" />
+              <div className="h-9 w-px bg-slate-300 shrink-0" aria-hidden="true" />
               <img
                 src="/assets/aistudio/Master_Logo_17bc2ec9.png"
                 alt="Master Molty Foam Since 1963"
-                className="h-14 w-auto object-contain rounded shadow-xs shrink-0"
+                className="h-10 sm:h-11 w-auto object-contain rounded shrink-0"
                 referrerPolicy="no-referrer"
               />
             </div>
 
-            <h1 className="text-xl font-extrabold text-slate-900 tracking-tight leading-snug">
-              Master Kaizen Management System
-            </h1>
-            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-              Group-wide continuous improvement platform across Pakistan — connecting Karachi, Lahore, and Mirpur facilities under Master Lifestyle Pvt. Ltd. and Master Molty Foam.
-            </p>
-
-            <div className="mt-6 pt-5 border-t border-slate-200 space-y-2 text-xs text-slate-700">
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                Pakistan Group Footprint
+            <div className="inline-block bg-slate-950/55 backdrop-blur-[2px] rounded-xl px-4 py-3 border border-white/15">
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-blue-300 mb-1">
+                Master OffiSys Showroom · Continuous Improvement
               </p>
-              <div className="space-y-1.5">
-                <p><span className="font-bold text-slate-900">Karachi:</span> Master Lifestyle Pvt. Ltd. · Master Molty Foam</p>
-                <p><span className="font-bold text-slate-900">Lahore:</span> Master Lifestyle Pvt. Ltd. · Master Molty Foam</p>
-                <p><span className="font-bold text-slate-900">Mirpur:</span> Master Molty Foam</p>
-              </div>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-snug drop-shadow">
+                Master Kaizen Management System
+              </h1>
             </div>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-200 space-y-2.5">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          <div className="relative z-10 mt-20 pt-4 space-y-2.5">
+            <div className="bg-slate-950/65 backdrop-blur-[2px] rounded-xl p-4 border border-white/15 space-y-1.5 text-xs text-slate-100">
+              <p className="text-[10px] font-bold text-blue-300 uppercase tracking-wider">
+                Pakistan Group Footprint
+              </p>
+              {availableLocationConfigs.map((loc) => (
+                <p key={loc.name}>
+                  <span className="font-bold text-white">{loc.name}:</span>{' '}
+                  {getConfigFactoriesForLocation(loc.name, activeConfig).join(' · ')}
+                </p>
+              ))}
+            </div>
+          </div>
+
+          <div className="relative z-10 mt-8 pt-5 border-t border-white/15 space-y-2.5">
+            <p className="text-[10px] font-bold text-blue-300 uppercase tracking-wider">
               {selectedLocation} · {selectedFactory} Sections
             </p>
-            <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-600 leading-relaxed">
+            <div className="flex flex-wrap gap-x-2 gap-y-1.5 text-xs text-slate-200 leading-relaxed">
               {availableUnits.map((unit, idx) => (
                 <React.Fragment key={unit}>
                   <button
@@ -277,12 +327,12 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
                       setLoginMode('SECTION');
                       setSectionInput(unit);
                     }}
-                    className="hover:text-blue-700 hover:underline font-medium text-left transition-colors"
+                    className="hover:text-blue-300 hover:underline font-medium text-left transition-colors"
                   >
                     {unit}
                   </button>
                   {idx < availableUnits.length - 1 && (
-                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span aria-hidden="true" className="text-slate-500">·</span>
                   )}
                 </React.Fragment>
               ))}
@@ -291,7 +341,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
         </div>
 
         {/* Right Sign-In Form */}
-        <div className="lg:col-span-7 p-8 md:p-10 bg-white">
+        <div className="lg:col-span-7 p-7 sm:p-9 md:p-10 bg-white">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
               <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">Facility Sign In</h2>
@@ -353,10 +403,10 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
                   <label className="block text-xs font-bold text-slate-700 mb-2">
                     1. Select Location
                   </label>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {LOCATIONS.map((loc) => {
+                  <div className={`grid gap-2.5 ${locationNames.length <= 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
+                    {locationNames.map((loc) => {
                       const isActive = selectedLocation === loc;
-                      const facCount = LOCATION_FACTORIES[loc].length;
+                      const facCount = getConfigFactoriesForLocation(loc, activeConfig).length;
                       return (
                         <button
                           key={loc}
@@ -391,7 +441,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
                   <div className={`grid gap-2.5 ${availableFactories.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
                     {availableFactories.map((factory) => {
                       const isActive = selectedFactory === factory;
-                      const unitCount = FACTORY_DEPARTMENTS[factory].length;
+                      const unitCount = getConfigDepartmentsForFactory(factory, activeConfig).length;
                       return (
                         <button
                           key={factory}
@@ -535,23 +585,51 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
               </div>
             )}
 
-            {/* Password */}
+            {/* Password with Visibility Eye Toggle & Forgot Link */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                {loginMode === 'ADMIN' ? '3. Admin Password' : '4. Section Password'}
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  {loginMode === 'ADMIN' ? '3. Admin Password' : '4. Section Password'}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => openHelpModal('forgot')}
+                  className="text-[11px] font-bold text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>Forgot Password?</span>
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:border-blue-700 focus:bg-white outline-none transition-all placeholder:text-slate-400"
-                  placeholder="••••••••"
+                  className="w-full pl-10 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:border-blue-700 focus:bg-white outline-none transition-all placeholder:text-slate-400"
+                  placeholder="Enter your password"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded transition-colors"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
+
+            {loginMode === 'SECTION' && (
+              <div className="bg-blue-50/80 border border-blue-200 rounded-lg px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] text-blue-950 leading-relaxed">
+                <Users className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                <p>
+                  <strong className="font-extrabold">Note for Section Heads:</strong> Please share your updated departmental password with your team so they can log in to the Dashboard, submit Kaizens, and view their progress and awards.
+                </p>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -588,6 +666,114 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
           </form>
         </div>
       </div>
+
+      {/* Wrong Password / Forgot Password Help Popup */}
+      {showForgotModal && (
+        <div
+          className="fixed inset-0 z-[300] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowForgotModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-password-title"
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-fade-in-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-amber-500/20 text-amber-300">
+                  <AlertCircle className="w-4 h-4" />
+                </div>
+                <h3 id="forgot-password-title" className="text-sm font-extrabold">
+                  {forgotReason === 'wrong' ? 'Incorrect Password Entered' : 'Password Help & Support'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowForgotModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                aria-label="Close popup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs text-slate-700 leading-relaxed">
+              <p className="text-slate-900 font-semibold text-sm">
+                Please contact your <strong className="text-blue-700">Department Head</strong> to check the correct password, or contact the <strong className="text-blue-700">Lean Department</strong> to share your query.
+              </p>
+
+              <p dir="rtl" className="text-right text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-loose">
+                براہِ کرم درست پاس ورڈ معلوم کرنے کے لیے اپنے <strong>ڈیپارٹمنٹ ہیڈ</strong> سے رابطہ کریں، یا اپنی شکایت/مدد کے لیے <strong>لین ڈیپارٹمنٹ</strong> کو ای میل کریں۔
+              </p>
+
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-blue-900 uppercase tracking-wider">
+                    Lean Department Email
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopySupportEmail}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-800 hover:bg-blue-100 text-[11px] font-bold transition-colors"
+                  >
+                    {copiedEmail ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span className="text-emerald-700">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <a
+                  href={`mailto:hamza@master.com.pk?subject=${encodeURIComponent(
+                    `Kaizen Portal Password Query - ${selectedLocation} / ${selectedFactory}${
+                      sectionInput ? ` / ${sectionInput}` : ''
+                    }`
+                  )}`}
+                  className="flex items-center gap-2 text-sm font-extrabold text-blue-800 hover:text-blue-950 hover:underline break-all"
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>hamza@master.com.pk</span>
+                </a>
+                {loginMode === 'SECTION' && (
+                  <p className="text-[11px] text-blue-900/80">
+                    Selected: <strong>{selectedLocation}</strong> · {selectedFactory}
+                    {sectionInput ? ` · ${sectionInput}` : ''}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <a
+                  href={`mailto:hamza@master.com.pk?subject=${encodeURIComponent(
+                    `Kaizen Portal Password Query - ${selectedLocation} / ${selectedFactory}${
+                      sectionInput ? ` / ${sectionInput}` : ''
+                    }`
+                  )}`}
+                  className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Email Lean Dept</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowForgotModal(false)}
+                  className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors"
+                >
+                  Try Again
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

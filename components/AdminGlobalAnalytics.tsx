@@ -5,32 +5,45 @@ import {
   KaizenStatus,
   KaizenType,
   MONTHS,
-  Location,
-  LOCATIONS,
   Factory,
-  ALL_FACILITIES,
-  getFactoriesForLocation,
-  getDepartmentsForFactory,
-  getShortFactoryName,
-  MONTHLY_DEPT_KAIZEN_TARGET,
+  RankedKaizen,
+  SystemConfig,
+  PortalFilters,
+  PublishedResultRecord,
+  buildPublishedResultId,
   isSuperAdmin,
   isLocationAdmin
 } from '../types';
 import {
-  EVALUATION_CRITERIA,
+  DEFAULT_SYSTEM_CONFIG,
+  getConfigAllFacilities,
+  getConfigDepartmentsForFactory,
+  getConfigFactoriesForLocation,
+  getConfigLocations,
+  getConfigShortFactoryName
+} from '../utils/systemConfig';
+import {
+  getCriteriaDefinitions,
   enrichKaizensWithRankings,
   computeFacilityFinanceSummaries
 } from '../utils/kaizenScoring';
-import { computeFactoryParticipation } from '../utils/participation';
+import {
+  computeFactoryParticipation,
+  getCurrentMonthLabel,
+  TREND_START_MONTH
+} from '../utils/participation';
 import {
   exportKaizensWithPicturesExcel,
   exportRecordsCsv,
   exportFinanceSummaryCsv
 } from '../utils/excelExport';
 import { downloadPictorialKaizenBookletPdf, downloadSingleKaizenPdf } from '../utils/kaizenReportPdf';
+import { downloadMonthlySummaryPdf } from '../utils/monthlySummaryPdf';
 import {
   BarChart,
   Bar,
+  ComposedChart,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -42,18 +55,31 @@ import {
   Pie,
   Cell
 } from 'recharts';
-import { Download, FileSpreadsheet, FileDown, Trophy, Building2 } from 'lucide-react';
+import { Download, FileSpreadsheet, FileDown, Trophy, Building2, Camera, Globe, EyeOff } from 'lucide-react';
 import MonthlyFactoryParticipationCard from './MonthlyFactoryParticipationCard';
+import FilterNoticeBanner from './FilterNoticeBanner';
 import TrademarkStamp from './TrademarkStamp';
+import { downloadDailySnapshotPng } from '../utils/snapshotImage';
 
 interface AdminGlobalAnalyticsProps {
   user: User;
   kaizens: Kaizen[];
+  rankedKaizens?: RankedKaizen[];
+  systemConfig?: SystemConfig;
+  filters?: PortalFilters;
+  onFiltersChange?: React.Dispatch<React.SetStateAction<PortalFilters>>;
+  publishedResults?: PublishedResultRecord[];
+  onTogglePublishResult?: (
+    location: string,
+    factory: string,
+    month: string,
+    published: boolean
+  ) => Promise<void>;
 }
 
 interface AnalyticsRow {
-  location: Location;
-  factory: Factory;
+  location: string;
+  factory: string;
   shortFactory: string;
   dept: string;
   total: number;
@@ -66,46 +92,120 @@ interface AnalyticsRow {
   baseReward: number;
   positionBonus: number;
   totalReward: number;
-  target: number;
+  target: number; // Strictly monthlyDeptTarget (default 4/mo)
+  monthsCount: number;
 }
 
 const OUTCOME_COLORS = ['#059669', '#2563eb', '#d97706', '#dc2626'];
 
-const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaizens }) => {
+const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({
+  user,
+  kaizens,
+  rankedKaizens: preRankedKaizens,
+  systemConfig,
+  filters,
+  onFiltersChange,
+  publishedResults = [],
+  onTogglePublishResult
+}) => {
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const deptTarget = activeConfig.monthlyDeptTarget;
+  const awards = activeConfig.awards;
+  const criteriaDefs = useMemo(() => getCriteriaDefinitions(activeConfig), [activeConfig]);
+  const locations = useMemo(() => getConfigLocations(activeConfig), [activeConfig]);
+  const allFacilities = useMemo(() => getConfigAllFacilities(activeConfig), [activeConfig]);
+
   const userIsSuperAdmin = isSuperAdmin(user);
   const userIsLocationAdmin = isLocationAdmin(user);
-  const rankedKaizens = useMemo(() => enrichKaizensWithRankings(kaizens), [kaizens]);
-
-  const [selectedLocation, setSelectedLocation] = useState<'All' | Location>(
-    userIsSuperAdmin ? 'All' : (user.location as Location)
+  const rankedKaizens = useMemo(
+    () => preRankedKaizens || enrichKaizensWithRankings(kaizens, activeConfig),
+    [preRankedKaizens, kaizens, activeConfig]
   );
-  const [selectedFactory, setSelectedFactory] = useState<'All' | Factory>('All');
-  const [selectedDept, setSelectedDept] = useState<string>('All');
-  const [selectedMonth, setSelectedMonth] = useState<string>('All');
 
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [localFilters, setLocalFilters] = useState<PortalFilters>({
+    location: userIsSuperAdmin ? 'All' : String(user.location),
+    factory: 'All',
+    dept: 'All',
+    month: 'All'
+  });
 
-  const availableFactories = useMemo(() => getFactoriesForLocation(selectedLocation), [selectedLocation]);
-  const availableDepts = useMemo(() => getDepartmentsForFactory(selectedFactory), [selectedFactory]);
-
-  const handleLocationChange = (val: 'All' | Location) => {
-    setSelectedLocation(val);
-    const allowed = getFactoriesForLocation(val);
-    if (selectedFactory !== 'All' && !allowed.includes(selectedFactory)) {
-      setSelectedFactory('All');
-      setSelectedDept('All');
+  const activeFilters = filters || localFilters;
+  const updateFilters = (patch: Partial<PortalFilters>) => {
+    const updater = (prev: PortalFilters): PortalFilters => ({ ...prev, ...patch });
+    if (onFiltersChange) {
+      onFiltersChange(updater);
+    } else {
+      setLocalFilters(updater);
     }
   };
 
-  const handleFactoryChange = (val: 'All' | Factory) => {
-    setSelectedFactory(val);
+  const selectedLocation = userIsSuperAdmin ? activeFilters.location : String(user.location);
+  const selectedFactory = activeFilters.factory;
+  const selectedDept = activeFilters.dept;
+  const selectedMonth = activeFilters.month;
+
+  const setSelectedDept = (val: string) => updateFilters({ dept: val });
+  const setSelectedMonth = (val: string) => updateFilters({ month: val });
+
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isExportingSummaryPdf, setIsExportingSummaryPdf] = useState(false);
+  const [isExportingSnapshot, setIsExportingSnapshot] = useState(false);
+  const [publishingKey, setPublishingKey] = useState<string | null>(null);
+
+  const publishedKeySet = useMemo(() => {
+    const set = new Set<string>();
+    publishedResults.forEach((r) => {
+      if (r.published) {
+        set.add(buildPublishedResultId(r.location, r.factory, r.month));
+      }
+    });
+    return set;
+  }, [publishedResults]);
+
+  const handleTogglePublish = async (
+    location: string,
+    factory: string,
+    month: string,
+    nextPublished: boolean
+  ) => {
+    if (!onTogglePublishResult || !month || month === 'All') return;
+    const key = buildPublishedResultId(location, factory, month);
+    setPublishingKey(key);
+    try {
+      await onTogglePublishResult(location, factory, month, nextPublished);
+    } finally {
+      setPublishingKey(null);
+    }
+  };
+
+  const availableFactories = useMemo(
+    () => getConfigFactoriesForLocation(selectedLocation, activeConfig),
+    [selectedLocation, activeConfig]
+  );
+  const availableDepts = useMemo(
+    () => getConfigDepartmentsForFactory(selectedFactory, activeConfig),
+    [selectedFactory, activeConfig]
+  );
+
+  const handleLocationChange = (val: string) => {
+    const allowed = getConfigFactoriesForLocation(val, activeConfig);
+    if (selectedFactory !== 'All' && !allowed.includes(selectedFactory)) {
+      updateFilters({ location: val, factory: 'All', dept: 'All' });
+    } else {
+      updateFilters({ location: val });
+    }
+  };
+
+  const handleFactoryChange = (val: string) => {
     if (val !== 'All') {
-      const units = getDepartmentsForFactory(val);
+      const units = getConfigDepartmentsForFactory(val, activeConfig);
       if (selectedDept !== 'All' && !units.includes(selectedDept)) {
-        setSelectedDept('All');
+        updateFilters({ factory: val, dept: 'All' });
+        return;
       }
     }
+    updateFilters({ factory: val });
   };
 
   const activeMonthsInSystem = useMemo(() => {
@@ -114,12 +214,12 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
   }, [rankedKaizens]);
 
   const activeFacilityUnits = useMemo(() => {
-    return ALL_FACILITIES.filter(
+    return allFacilities.filter(
       (f) =>
         (selectedLocation === 'All' || f.location === selectedLocation) &&
         (selectedFactory === 'All' || f.factory === selectedFactory)
     );
-  }, [selectedLocation, selectedFactory]);
+  }, [allFacilities, selectedLocation, selectedFactory]);
 
   const filteredRankedKaizens = useMemo(() => {
     return rankedKaizens.filter(
@@ -136,7 +236,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
     const rows: AnalyticsRow[] = [];
 
     activeFacilityUnits.forEach((fac) => {
-      const units = getDepartmentsForFactory(fac.factory).filter(
+      const units = getConfigDepartmentsForFactory(fac.factory, activeConfig).filter(
         (u) => selectedDept === 'All' || u === selectedDept
       );
       units.forEach((dept) => {
@@ -144,7 +244,6 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           (k) => k.location === fac.location && k.factory === fac.factory && k.department === dept
         );
 
-        const target = MONTHLY_DEPT_KAIZEN_TARGET * monthsCount;
         const accIdeas = deptKaizens.filter(
           (k) => k.status === KaizenStatus.ACCEPTED && k.type === KaizenType.IDEA
         ).length;
@@ -159,14 +258,15 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         ).length;
         const pending = deptKaizens.filter((k) => k.status === KaizenStatus.PENDING).length;
 
-        const participation = target > 0 ? (deptKaizens.length / target) * 100 : 0;
+        const periodTarget = deptTarget * monthsCount;
+        const participation = periodTarget > 0 ? (deptKaizens.length / periodTarget) * 100 : 0;
         const baseReward = deptKaizens.reduce((s, k) => s + k.baseReward, 0);
         const positionBonus = deptKaizens.reduce((s, k) => s + k.positionBonus, 0);
 
         rows.push({
           location: fac.location,
           factory: fac.factory,
-          shortFactory: `${fac.location} · ${getShortFactoryName(fac.factory)}`,
+          shortFactory: `${fac.location} · ${getConfigShortFactoryName(fac.factory, activeConfig)}`,
           dept,
           total: deptKaizens.length,
           accIdeas,
@@ -178,19 +278,21 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           baseReward,
           positionBonus,
           totalReward: baseReward + positionBonus,
-          target
+          target: deptTarget, // Always per-month dept target (default 4)
+          monthsCount
         });
       });
     });
 
     return rows.sort((a, b) => b.participation - a.participation || b.totalReward - a.totalReward);
-  }, [activeFacilityUnits, filteredRankedKaizens, selectedDept, selectedMonth, activeMonthsInSystem]);
+  }, [activeFacilityUnits, filteredRankedKaizens, selectedDept, selectedMonth, activeMonthsInSystem, deptTarget, activeConfig]);
 
   const totals = useMemo(() => {
+    const monthsCount = selectedMonth === 'All' ? Math.max(1, activeMonthsInSystem.length) : 1;
     return analytics.reduce(
       (acc, curr) => ({
         total: acc.total + curr.total,
-        target: acc.target + curr.target,
+        target: acc.target + curr.target * monthsCount,
         accIdeas: acc.accIdeas + curr.accIdeas,
         accImp: acc.accImp + curr.accImp,
         rejIdeas: acc.rejIdeas + curr.rejIdeas,
@@ -213,7 +315,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         reward: 0
       }
     );
-  }, [analytics]);
+  }, [analytics, selectedMonth, activeMonthsInSystem.length]);
 
   const facilityComparisonChartData = useMemo(() => {
     const monthsCount = selectedMonth === 'All' ? Math.max(1, activeMonthsInSystem.length) : 1;
@@ -222,7 +324,8 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         filteredRankedKaizens,
         fac,
         monthsCount,
-        selectedDept
+        selectedDept,
+        activeConfig
       );
       const list = filteredRankedKaizens.filter(
         (k) => k.location === fac.location && k.factory === fac.factory
@@ -249,7 +352,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         target: summary.totalTarget
       };
     });
-  }, [activeFacilityUnits, filteredRankedKaizens, selectedDept, selectedMonth, activeMonthsInSystem]);
+  }, [activeFacilityUnits, filteredRankedKaizens, selectedDept, selectedMonth, activeMonthsInSystem, activeConfig]);
 
   const rewardChartData = useMemo(() => {
     return [...analytics]
@@ -287,12 +390,12 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
 
   // Segregated Finance Summaries per Location + Factory (filtered by Location/Factory/Month)
   const financeSummaries = useMemo(() => {
-    return computeFacilityFinanceSummaries(rankedKaizens, selectedMonth).filter(
+    return computeFacilityFinanceSummaries(rankedKaizens, selectedMonth, activeConfig).filter(
       (s) =>
         (selectedLocation === 'All' || s.location === selectedLocation) &&
         (selectedFactory === 'All' || s.factory === selectedFactory)
     );
-  }, [rankedKaizens, selectedMonth, selectedLocation, selectedFactory]);
+  }, [rankedKaizens, selectedMonth, selectedLocation, selectedFactory, activeConfig]);
 
   // Evaluated Kaizens for Criteria Scoreboard Table
   const evaluatedKaizens = useMemo(() => {
@@ -301,10 +404,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
       .sort((a, b) => (b.evaluation?.aggregateScore || 0) - (a.evaluation?.aggregateScore || 0));
   }, [filteredRankedKaizens]);
 
-  const avgParticipation =
-    analytics.length > 0
-      ? analytics.reduce((s, c) => s + c.participation, 0) / analytics.length
-      : 0;
+  const avgParticipation = totals.target > 0 ? (totals.total / totals.target) * 100 : 0;
 
   const handleExportExcel = async () => {
     setIsExportingExcel(true);
@@ -314,7 +414,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         rankedKaizens,
         selectedMonth,
         userIsLocationAdmin ? `Master_${user.location}_Analytics` : 'Master_Group_Global_Analytics',
-        userIsLocationAdmin ? (user.location as Location) : 'ALL'
+        userIsLocationAdmin ? user.location : 'ALL'
       );
     } finally {
       setIsExportingExcel(false);
@@ -334,8 +434,91 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
     }
   };
 
+  const handleExportMonthlySummaryPdf = async () => {
+    if (isExportingSummaryPdf) return;
+    setIsExportingSummaryPdf(true);
+    try {
+      const reportMonth =
+        selectedMonth !== 'All'
+          ? selectedMonth
+          : activeMonthsInSystem[activeMonthsInSystem.length - 1] || getCurrentMonthLabel();
+      await downloadMonthlySummaryPdf({
+        kaizens: rankedKaizens,
+        month: reportMonth,
+        selectedLocation: userIsSuperAdmin ? selectedLocation : String(user.location),
+        selectedFactory,
+        selectedDept,
+        config: activeConfig
+      });
+    } finally {
+      setIsExportingSummaryPdf(false);
+    }
+  };
+
+  const handleExportSnapshotPng = async () => {
+    if (isExportingSnapshot) return;
+    setIsExportingSnapshot(true);
+    try {
+      const locLabel = selectedLocation === 'All' ? 'All Pakistan' : selectedLocation;
+      const facLabel =
+        selectedFactory === 'All'
+          ? userIsLocationAdmin
+            ? `All ${user.location} Factories`
+            : 'All Factories'
+          : selectedFactory;
+      const secLabel = selectedDept === 'All' ? 'All Sections' : selectedDept;
+      const monLabel = selectedMonth === 'All' ? 'All Months' : selectedMonth;
+
+      await downloadDailySnapshotPng({
+        title: selectedFactory !== 'All' ? `${selectedFactory} — Analytics` : `${locLabel} Analytics Snapshot`,
+        locationLabel: locLabel,
+        factoryLabel: facLabel,
+        sectionLabel: secLabel,
+        monthLabel: monLabel,
+        totalReceived: totals.total,
+        ideasCount: totals.accIdeas + totals.rejIdeas,
+        implCount: totals.accImp + totals.rejImp,
+        acceptedCount: totals.accIdeas + totals.accImp,
+        pendingCount: totals.pending,
+        rejectedCount: totals.rejIdeas + totals.rejImp,
+        participationPct: avgParticipation,
+        targetTotal: totals.target,
+        deptTarget,
+        facilities: facilityComparisonChartData.map((fc) => ({
+          label: fc.name,
+          total: fc.Total,
+          target: fc.target,
+          participation: fc.participation,
+          pending: fc.Pending
+        })),
+        sections: analytics.slice(0, 22).map((row) => ({
+          name: `${row.dept}${selectedFactory === 'All' ? ` (${row.location.slice(0, 3)})` : ''}`,
+          submissions: row.total,
+          target: row.target * row.monthsCount,
+          participation: row.participation,
+          label:
+            row.monthsCount > 1
+              ? `${(row.total / row.monthsCount).toFixed(1)}/${row.target} avg  ·  ${Math.round(row.participation)}%`
+              : `${row.total}/${row.target}  ·  ${Math.round(row.participation)}%`
+        })),
+        filename: `Kaizen_Analytics_Snapshot_${locLabel}_${facLabel}_${monLabel}`
+      });
+    } finally {
+      setIsExportingSnapshot(false);
+    }
+  };
+
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16 animate-fade-in-up">
+      {/* Mandatory Filter Reminder Banner */}
+      <FilterNoticeBanner
+        user={user}
+        locationFilter={selectedLocation}
+        factoryFilter={selectedFactory}
+        deptFilter={selectedDept}
+        monthFilter={selectedMonth}
+      />
+
       {/* Synchronized Filter & Export Header */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
         <div className="flex flex-col xl:flex-row justify-between xl:items-center gap-4">
@@ -359,11 +542,11 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
             {userIsSuperAdmin ? (
               <select
                 value={selectedLocation}
-                onChange={(e) => handleLocationChange(e.target.value as 'All' | Location)}
+                onChange={(e) => handleLocationChange(e.target.value)}
                 className="px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
               >
-                <option value="All">All Locations (3)</option>
-                {LOCATIONS.map((loc) => (
+                <option value="All">All Locations ({locations.length})</option>
+                {locations.map((loc) => (
                   <option key={loc} value={loc}>{loc}</option>
                 ))}
               </select>
@@ -375,7 +558,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
 
             <select
               value={selectedFactory}
-              onChange={(e) => handleFactoryChange(e.target.value as 'All' | Factory)}
+              onChange={(e) => handleFactoryChange(e.target.value)}
               className="px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
             >
               <option value="All">
@@ -418,6 +601,27 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={handleExportSnapshotPng}
+              disabled={isExportingSnapshot}
+              className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              title="Download WhatsApp-ready PNG picture of current applied filters"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{isExportingSnapshot ? 'Capturing...' : 'WhatsApp Image (PNG)'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportMonthlySummaryPdf}
+              disabled={isExportingSummaryPdf}
+              className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{isExportingSummaryPdf ? 'Generating Report...' : 'Monthly Summary PDF'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportExcel}
               disabled={isExportingExcel}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
@@ -443,7 +647,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                   rankedKaizens,
                   selectedMonth,
                   userIsLocationAdmin ? `Master_${user.location}_Finance_Summary` : 'Master_Finance_Reward_Summary',
-                  userIsLocationAdmin ? (user.location as Location) : 'ALL'
+                  userIsLocationAdmin ? user.location : 'ALL'
                 )
               }
               className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
@@ -472,11 +676,11 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
 
       {/* Executive KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-slate-900 p-5 rounded-xl text-white border border-slate-800">
-          <p className="text-xs font-semibold text-slate-400 mb-1">Avg Section Participation</p>
+        <div className="bg-slate-900 p-5 rounded-xl text-white border border-slate-800 kpi-card">
+          <p className="text-xs font-semibold text-slate-400 mb-1">Overall Participation</p>
           <p className="text-3xl font-extrabold text-blue-400 tabular-nums">{avgParticipation.toFixed(1)}%</p>
           <p className="text-xs text-slate-400 mt-2 tabular-nums">
-            {totals.total} / {totals.target} Kaizens ({MONTHLY_DEPT_KAIZEN_TARGET}/dept/mo)
+            {totals.total} / {totals.target} Submitted ({deptTarget}/dept/mo)
           </p>
         </div>
 
@@ -492,7 +696,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
             {totals.baseReward.toLocaleString()} PKR
           </p>
           <p className="text-xs text-slate-500 mt-2 tabular-nums">
-            {totals.accIdeas} Ideas (50) · {totals.accImp} Impl (200)
+            {totals.accIdeas} Ideas ({awards.acceptedIdeaBase}) · {totals.accImp} Impl ({awards.acceptedImplementedBase})
           </p>
         </div>
 
@@ -501,7 +705,9 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           <p className="text-2xl font-extrabold text-blue-700 tabular-nums">
             {totals.positionBonus.toLocaleString()} PKR
           </p>
-          <p className="text-xs text-slate-500 mt-2">1st: 1,300 · 2nd: 700 · 3rd: 500</p>
+          <p className="text-xs text-slate-500 mt-2">
+            1st: {awards.firstPlaceBonus.toLocaleString()} · 2nd: {awards.secondPlaceBonus.toLocaleString()} · 3rd: {awards.thirdPlaceBonus.toLocaleString()}
+          </p>
         </div>
 
         <div className="bg-emerald-50 p-5 rounded-xl border border-emerald-200">
@@ -522,7 +728,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
               <span>Segregated Factory Finance Disbursement Summary</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Each Location & Factory has its own isolated Finance summary and independent Top 3 winners (1st: 1,300 + 200 · 2nd: 700 + 200 · 3rd: 500 + 200 PKR).
+              Each Location & Factory has its own isolated Finance summary and independent Top 3 winners (1st: {awards.firstPlaceBonus.toLocaleString()} + {awards.acceptedImplementedBase} · 2nd: {awards.secondPlaceBonus.toLocaleString()} + {awards.acceptedImplementedBase} · 3rd: {awards.thirdPlaceBonus.toLocaleString()} + {awards.acceptedImplementedBase} PKR).
             </p>
           </div>
           <span className="text-xs font-bold text-slate-500 tabular-nums">
@@ -542,6 +748,38 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                   <p className="text-[11px] text-slate-300 tabular-nums">
                     {fac.totalSubmitted} Submitted · {fac.acceptedIdeasCount + fac.acceptedImplCount} Accepted · {fac.pendingCount} Pending
                   </p>
+                  {selectedMonth !== 'All' && onTogglePublishResult && (() => {
+                    const pubKey = buildPublishedResultId(fac.location, fac.factory, selectedMonth);
+                    const isPub = publishedKeySet.has(pubKey);
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                            isPub ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'
+                          }`}
+                        >
+                          {isPub ? <Globe className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                          <span>{isPub ? `Published (${selectedMonth})` : `Draft — Hidden from Sections`}</span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={publishingKey === pubKey}
+                          onClick={() => handleTogglePublish(fac.location, fac.factory, selectedMonth, !isPub)}
+                          className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold transition-colors disabled:opacity-60 ${
+                            isPub
+                              ? 'bg-slate-700 hover:bg-slate-600 text-slate-200'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {publishingKey === pubKey
+                            ? 'Saving...'
+                            : isPub
+                              ? 'Unpublish'
+                              : 'Finalize & Publish Results'}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="text-right tabular-nums">
                   <span className="text-[10px] text-slate-400 uppercase block">Facility Finance Total</span>
@@ -554,13 +792,13 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
               <div className="p-4 space-y-4 flex-1">
                 <div className="grid grid-cols-3 gap-2.5 text-xs tabular-nums">
                   <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="block text-[11px] text-slate-500">Acc. Ideas (50)</span>
+                    <span className="block text-[11px] text-slate-500">Acc. Ideas ({awards.acceptedIdeaBase})</span>
                     <span className="font-extrabold text-slate-900">
                       {fac.acceptedIdeasCount} ({fac.ideasBasePool.toLocaleString()} PKR)
                     </span>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="block text-[11px] text-slate-500">Acc. Impl (200)</span>
+                    <span className="block text-[11px] text-slate-500">Acc. Impl ({awards.acceptedImplementedBase})</span>
                     <span className="font-extrabold text-slate-900">
                       {fac.acceptedImplCount} ({fac.implBasePool.toLocaleString()} PKR)
                     </span>
@@ -576,7 +814,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                 <div>
                   <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Top 3 Position Winners ({fac.location} · {getShortFactoryName(fac.factory)})</span>
+                    <span>Top 3 Position Winners ({fac.location} · {getConfigShortFactoryName(fac.factory, activeConfig)})</span>
                   </p>
                   {fac.winners.length > 0 ? (
                     <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
@@ -640,19 +878,20 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
         </div>
       </div>
 
-      {/* Monthly Factory Average Participation Comparison Matrix & Chart */}
+      {/* Monthly Factory Participation Comparison Matrix & Chart */}
       <MonthlyFactoryParticipationCard
         kaizens={rankedKaizens}
         facilities={activeFacilityUnits}
         activeMonths={activeMonthsInSystem}
         selectedMonth={selectedMonth}
         selectedDept={selectedDept}
+        systemConfig={activeConfig}
         title={
           userIsLocationAdmin
-            ? `${user.location} Factories — Monthly Average Participation (%)`
-            : 'All-Pakistan Monthly Factory Average Participation (%)'
+            ? `${user.location} Factories — Monthly Participation & Volume Trend (From ${TREND_START_MONTH})`
+            : `All-Pakistan Monthly Factory Participation & Volume Trend (From ${TREND_START_MONTH})`
         }
-        subtitle={`Target: ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens/month per dept · Factory Avg % = Sum of all dept % ÷ No. of depts`}
+        subtitle={`Target: ${deptTarget}/dept/mo (Pending & Accepted count) · Factory % = Total Submitted ÷ (${deptTarget} × No. of Depts)`}
       />
 
       {/* Visual Analytics Suite */}
@@ -661,32 +900,43 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
           <div className="flex justify-between items-center border-b border-slate-100 pb-3 mb-4">
             <h3 className="text-sm font-extrabold text-slate-900">
               {userIsLocationAdmin
-                ? `${user.location} Facility Performance Comparison`
-                : 'All-Pakistan Facility Performance Comparison'}
+                ? `${user.location} Facility Performance & Participation %`
+                : 'All-Pakistan Facility Performance & Participation %'}
             </h3>
-            <span className="text-xs text-slate-500">Synced with Filters</span>
+            <span className="text-xs text-slate-500">Count + % Overlay</span>
           </div>
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={facilityComparisonChartData} margin={{ top: 24, right: 16, left: -12, bottom: 4 }}>
+              <ComposedChart data={facilityComparisonChartData} margin={{ top: 24, right: 20, left: -12, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                 <XAxis dataKey="name" fontSize={10} fontWeight={700} />
-                <YAxis fontSize={10} allowDecimals={false} />
+                <YAxis yAxisId="count" fontSize={10} allowDecimals={false} />
+                <YAxis yAxisId="pct" orientation="right" fontSize={10} unit="%" stroke="#1d4ed8" />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 600 }} />
-                <Bar dataKey="Total" fill="#0f172a" radius={[4, 4, 0, 0]}>
+                <Bar yAxisId="count" dataKey="Total" fill="#0f172a" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   <LabelList dataKey="Total" position="top" style={{ fontSize: 10, fontWeight: 700, fill: '#0f172a' }} />
                 </Bar>
-                <Bar dataKey="Acc. Ideas" fill="#2563eb" radius={[4, 4, 0, 0]}>
+                <Bar yAxisId="count" dataKey="Acc. Ideas" fill="#2563eb" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   <LabelList dataKey="Acc. Ideas" position="top" style={{ fontSize: 10, fontWeight: 700, fill: '#1d4ed8' }} />
                 </Bar>
-                <Bar dataKey="Acc. Impl" fill="#059669" radius={[4, 4, 0, 0]}>
+                <Bar yAxisId="count" dataKey="Acc. Impl" fill="#059669" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   <LabelList dataKey="Acc. Impl" position="top" style={{ fontSize: 10, fontWeight: 700, fill: '#047857' }} />
                 </Bar>
-                <Bar dataKey="Pending" fill="#d97706" radius={[4, 4, 0, 0]}>
+                <Bar yAxisId="count" dataKey="Pending" fill="#d97706" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   <LabelList dataKey="Pending" position="top" style={{ fontSize: 10, fontWeight: 700, fill: '#b45309' }} />
                 </Bar>
-              </BarChart>
+                <Line
+                  yAxisId="pct"
+                  type="monotone"
+                  dataKey="participation"
+                  name="Participation %"
+                  stroke="#7c3aed"
+                  strokeWidth={2.5}
+                  dot={{ r: 4, fill: '#7c3aed', strokeWidth: 2, stroke: '#ffffff' }}
+                  isAnimationActive={false}
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -703,7 +953,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                 <XAxis type="number" fontSize={10} />
                 <YAxis type="category" dataKey="label" fontSize={10} fontWeight={600} width={145} />
                 <Tooltip formatter={(value: any) => [`${Number(value).toLocaleString()} PKR`, 'Total Reward']} />
-                <Bar dataKey="reward" name="Reward (PKR)" fill="#059669" radius={[0, 4, 4, 0]} barSize={16}>
+                <Bar dataKey="reward" name="Reward (PKR)" fill="#059669" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
                   <LabelList
                     dataKey="reward"
                     position="right"
@@ -734,6 +984,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                     innerRadius={46}
                     outerRadius={76}
                     paddingAngle={2}
+                    isAnimationActive={false}
                     label={({ name, value, percent }: any) => `${name}: ${value} (${((percent || 0) * 100).toFixed(0)}%)`}
                     labelLine={true}
                   >
@@ -764,7 +1015,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                 <XAxis dataKey="name" fontSize={11} fontWeight={600} />
                 <YAxis fontSize={10} allowDecimals={false} />
                 <Tooltip />
-                <Bar dataKey="count" name="Kaizen Count" fill="#1d4ed8" radius={[4, 4, 0, 0]} maxBarSize={48}>
+                <Bar dataKey="count" name="Kaizen Count" fill="#1d4ed8" radius={[4, 4, 0, 0]} maxBarSize={48} isAnimationActive={false}>
                   <LabelList dataKey="count" position="top" style={{ fontSize: 11, fontWeight: 700, fill: '#1e3a8a' }} />
                 </Bar>
               </BarChart>
@@ -792,7 +1043,7 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
               <tr className="bg-sky-700 text-white text-[11px] font-bold">
                 <th className="px-3 py-3 border-r border-sky-600">Kaizen #</th>
                 <th className="px-3 py-3 border-r border-sky-600">Facility · Section</th>
-                {EVALUATION_CRITERIA.map((c) => (
+                {criteriaDefs.map((c) => (
                   <th key={c.key} className="px-2.5 py-3 border-r border-sky-600 text-center">
                     {c.shortLabel}
                     <span className="block text-[10px] font-normal text-sky-100">{c.weightPct}%</span>
@@ -813,10 +1064,10 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                   <td className="px-3 py-3 border-r border-slate-100">
                     <span className="font-bold text-slate-900 block">{k.department}</span>
                     <span className="text-[11px] text-slate-500">
-                      {k.location} · {getShortFactoryName(k.factory)} · {k.month}
+                      {k.location} · {getConfigShortFactoryName(k.factory, activeConfig)} · {k.month}
                     </span>
                   </td>
-                  {EVALUATION_CRITERIA.map((c) => (
+                  {criteriaDefs.map((c) => (
                     <td key={c.key} className="px-2.5 py-3 border-r border-slate-100 text-center font-semibold text-slate-800">
                       {k.evaluation?.scores[c.key] ?? '—'}
                     </td>
@@ -853,8 +1104,8 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
               ))}
               {evaluatedKaizens.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="px-6 py-10 text-center text-slate-400 text-xs font-semibold">
-                    No evaluated Kaizens yet. Accept a Kaizen in Records Management and submit its 7-criteria evaluation.
+                  <td colSpan={criteriaDefs.length + 6} className="px-6 py-10 text-center text-slate-400 text-xs font-semibold">
+                    No evaluated Kaizens yet. Accept a Kaizen in Records Management and submit its {criteriaDefs.length}-criteria evaluation.
                   </td>
                 </tr>
               )}
@@ -900,7 +1151,12 @@ const AdminGlobalAnalytics: React.FC<AdminGlobalAnalyticsProps> = ({ user, kaize
                     </div>
                   </td>
                   <td className="px-4 py-3.5 border-r border-slate-100 text-center font-semibold text-slate-600 tabular-nums">
-                    {row.total} / {row.target}
+                    {row.monthsCount > 1
+                      ? `${(row.total / row.monthsCount).toFixed(1)} / ${row.target} mo`
+                      : `${row.total} / ${row.target}`}
+                    {row.monthsCount > 1 && (
+                      <span className="block text-[10px] font-normal text-slate-400">{row.total} total</span>
+                    )}
                   </td>
                   <td className="px-4 py-3.5 border-r border-slate-100 text-center text-emerald-700 font-bold tabular-nums">{row.accIdeas}</td>
                   <td className="px-4 py-3.5 border-r border-slate-100 text-center text-emerald-700 font-bold tabular-nums">{row.accImp}</td>

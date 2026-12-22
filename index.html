@@ -39,6 +39,62 @@
         -ms-overflow-style: none;
         scrollbar-width: none;
       }
+      @keyframes fadeInUp {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes modalPop {
+        from {
+          opacity: 0;
+          transform: translateY(12px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+      @keyframes subtleFadeIn {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      .animate-fade-in-up {
+        animation: fadeInUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .animate-modal-pop {
+        animation: modalPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .animate-subtle-fade {
+        animation: subtleFadeIn 0.3s ease-out both;
+      }
+      .kpi-card {
+        transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+      }
+      .kpi-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 24px -14px rgba(15, 23, 42, 0.22);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .animate-fade-in-up,
+        .animate-modal-pop,
+        .animate-subtle-fade {
+          animation: none !important;
+        }
+        .kpi-card,
+        .kpi-card:hover {
+          transform: none !important;
+          transition: none !important;
+        }
+      }
     </style>
   </head>
   <body>

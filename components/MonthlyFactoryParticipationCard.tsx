@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
-  BarChart,
+  ComposedChart,
   Bar,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -15,12 +16,15 @@ import { ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
 import {
   FacilityUnit,
   Kaizen,
-  MONTHLY_DEPT_KAIZEN_TARGET
+  SystemConfig
 } from '../types';
+import { DEFAULT_SYSTEM_CONFIG } from '../utils/systemConfig';
 import {
-  FACILITY_CHART_COLORS,
+  TREND_START_MONTH,
   computeFactoryParticipation,
-  computeMonthlyFactoryComparison
+  computeMonthlyFactoryComparison,
+  getFacilityChartColor,
+  getTrendMonthsFromNov26
 } from '../utils/participation';
 
 interface MonthlyFactoryParticipationCardProps {
@@ -31,6 +35,7 @@ interface MonthlyFactoryParticipationCardProps {
   selectedDept: string;
   title: string;
   subtitle?: string;
+  systemConfig?: SystemConfig;
 }
 
 const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardProps> = ({
@@ -40,22 +45,25 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
   selectedMonth,
   selectedDept,
   title,
-  subtitle
+  subtitle,
+  systemConfig
 }) => {
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const deptTarget = activeConfig.monthlyDeptTarget;
   const [showFormulaBreakdown, setShowFormulaBreakdown] = useState(false);
 
   const visibleFacilities = useMemo(
     () =>
       facilities.filter((f) => {
         if (selectedDept === 'All') return true;
-        return computeFactoryParticipation([], f, 1, selectedDept).deptCount > 0;
+        return computeFactoryParticipation([], f, 1, selectedDept, activeConfig).deptCount > 0;
       }),
-    [facilities, selectedDept]
+    [facilities, selectedDept, activeConfig]
   );
 
   const monthsToCompare = useMemo(() => {
     if (selectedMonth !== 'All') return [selectedMonth];
-    return activeMonths;
+    return getTrendMonthsFromNov26(activeMonths);
   }, [activeMonths, selectedMonth]);
 
   const comparisonRows = useMemo(
@@ -64,15 +72,18 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
         kaizens,
         visibleFacilities,
         monthsToCompare,
-        selectedDept
+        selectedDept,
+        activeConfig
       ),
-    [kaizens, visibleFacilities, monthsToCompare, selectedDept]
+    [kaizens, visibleFacilities, monthsToCompare, selectedDept, activeConfig]
   );
 
   const chartRows = useMemo(() => {
-    const slice = comparisonRows.slice(-6);
-    return slice.map((row) => {
-      const entry: Record<string, string | number> = { month: row.month };
+    return comparisonRows.map((row) => {
+      const entry: Record<string, string | number> = {
+        month: row.month,
+        totalSubmitted: row.totalSubmitted
+      };
       visibleFacilities.forEach((fac) => {
         const cell = row.cells[fac.key];
         entry[fac.key] = cell ? Number(cell.avgParticipation.toFixed(1)) : 0;
@@ -100,7 +111,7 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
         }
       });
       map[fac.key] = {
-        avgPct: sumPct / monthCount,
+        avgPct: totalTarget > 0 ? (totalSub / totalTarget) * 100 : 0,
         totalSub,
         totalTarget,
         deptCount
@@ -114,9 +125,9 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
   const formulaBreakdowns = useMemo(() => {
     const monthKaizens = kaizens.filter((k) => k.month === breakdownMonth);
     return visibleFacilities.map((fac) =>
-      computeFactoryParticipation(monthKaizens, fac, 1, selectedDept)
+      computeFactoryParticipation(monthKaizens, fac, 1, selectedDept, activeConfig)
     );
-  }, [kaizens, visibleFacilities, breakdownMonth, selectedDept]);
+  }, [kaizens, visibleFacilities, breakdownMonth, selectedDept, activeConfig]);
 
   if (visibleFacilities.length === 0) return null;
 
@@ -132,7 +143,7 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             {subtitle ||
-              `Target: ${MONTHLY_DEPT_KAIZEN_TARGET} Kaizens/month per dept · Factory Avg % = Sum of all dept % ÷ No. of depts`}
+              `Trends from ${TREND_START_MONTH} · Target: ${deptTarget}/dept/mo (Pending & Accepted count) · Factory % = Total Submitted ÷ (${deptTarget} × Depts)`}
           </p>
         </div>
 
@@ -141,7 +152,7 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
           onClick={() => setShowFormulaBreakdown((prev) => !prev)}
           className="self-start md:self-auto px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center gap-1.5 transition-colors whitespace-nowrap"
         >
-          <span>{showFormulaBreakdown ? 'Hide' : 'View'} Dept Formula ({breakdownMonth})</span>
+          <span>{showFormulaBreakdown ? 'Hide' : 'View'} Formula Proof ({breakdownMonth})</span>
           {showFormulaBreakdown ? (
             <ChevronUp className="w-3.5 h-3.5" />
           ) : (
@@ -150,22 +161,37 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
         </button>
       </div>
 
-      {/* Grouped Bar Chart comparing Factory Average Participation % each month */}
+      {/* Composed Chart: Participation % Bars + Total Submitted Kaizens Line */}
       <div className="h-72">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartRows} margin={{ top: 24, right: 16, left: -8, bottom: 4 }}>
+          <ComposedChart data={chartRows} margin={{ top: 24, right: 20, left: -8, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
             <XAxis dataKey="month" fontSize={11} fontWeight={700} />
-            <YAxis fontSize={10} unit="%" domain={[0, (max: number) => Math.max(100, Math.ceil(max / 25) * 25)]} />
+            <YAxis
+              yAxisId="pct"
+              fontSize={10}
+              unit="%"
+              domain={[0, (max: number) => Math.max(100, Math.ceil(max / 25) * 25)]}
+            />
+            <YAxis
+              yAxisId="count"
+              orientation="right"
+              fontSize={10}
+              allowDecimals={false}
+              stroke="#0f172a"
+            />
             <Tooltip
               formatter={(value: any, name: any, props: any) => {
+                if (name === 'Kaizens Submitted') {
+                  return [`${value} Kaizens`, name];
+                }
                 const monthLabel = props?.payload?.month;
                 const row = comparisonRows.find((r) => r.month === monthLabel);
                 const fac = visibleFacilities.find((f) => f.shortLabel === name);
                 const cell = fac && row ? row.cells[fac.key] : undefined;
                 if (cell) {
                   return [
-                    `${cell.avgParticipation.toFixed(1)}% (${cell.submitted}/${cell.target} · Σ${cell.sumOfDeptParticipation.toFixed(0)}% ÷ ${cell.deptCount})`,
+                    `${cell.avgParticipation.toFixed(1)}% (${cell.submitted} / ${cell.target} Kaizens)`,
                     name
                   ];
                 }
@@ -173,15 +199,23 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
               }}
             />
             <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 600 }} />
-            <ReferenceLine y={100} stroke="#10b981" strokeDasharray="4 4" label={{ value: '100% Goal', position: 'insideTopRight', fontSize: 10, fill: '#059669', fontWeight: 700 }} />
-            {visibleFacilities.map((fac) => (
+            <ReferenceLine
+              yAxisId="pct"
+              y={100}
+              stroke="#10b981"
+              strokeDasharray="4 4"
+              label={{ value: '100% Goal', position: 'insideTopRight', fontSize: 10, fill: '#059669', fontWeight: 700 }}
+            />
+            {visibleFacilities.map((fac, idx) => (
               <Bar
+                yAxisId="pct"
                 key={fac.key}
                 dataKey={fac.key}
                 name={fac.shortLabel}
-                fill={FACILITY_CHART_COLORS[fac.key] || '#1d4ed8'}
+                fill={getFacilityChartColor(fac.key, idx)}
                 radius={[4, 4, 0, 0]}
-                maxBarSize={44}
+                maxBarSize={42}
+                isAnimationActive={false}
               >
                 <LabelList
                   dataKey={fac.key}
@@ -191,7 +225,18 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
                 />
               </Bar>
             ))}
-          </BarChart>
+            <Line
+              yAxisId="count"
+              type="monotone"
+              dataKey="totalSubmitted"
+              name="Kaizens Submitted"
+              stroke="#0f172a"
+              strokeWidth={2.5}
+              dot={{ r: 4, fill: '#0f172a', strokeWidth: 2, stroke: '#ffffff' }}
+              activeDot={{ r: 6 }}
+              isAnimationActive={false}
+            />
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
 
@@ -202,7 +247,7 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
             <thead>
               <tr className="bg-slate-900 text-white text-[11px] font-bold">
                 <th className="px-3.5 py-2.5 border-r border-slate-800 whitespace-nowrap">Month</th>
-                {visibleFacilities.map((fac) => {
+                {visibleFacilities.map((fac, idx) => {
                   const deptCount = periodAverages[fac.key]?.deptCount ?? 0;
                   return (
                     <th
@@ -212,12 +257,12 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
                       <span className="inline-flex items-center gap-1.5">
                         <span
                           className="w-2 h-2 rounded-full inline-block"
-                          style={{ backgroundColor: FACILITY_CHART_COLORS[fac.key] || '#60a5fa' }}
+                          style={{ backgroundColor: getFacilityChartColor(fac.key, idx) }}
                         />
                         {fac.shortLabel}
                       </span>
                       <span className="block text-[10px] font-normal text-slate-300 tabular-nums">
-                        {deptCount} {deptCount === 1 ? 'dept' : 'depts'} · Target {deptCount * MONTHLY_DEPT_KAIZEN_TARGET}/mo
+                        {deptCount} {deptCount === 1 ? 'dept' : 'depts'} · Target {deptCount * deptTarget}/mo
                       </span>
                     </th>
                   );
@@ -308,10 +353,10 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-extrabold text-slate-800">
-              Factory Average Calculation Proof — {breakdownMonth} (Target = {MONTHLY_DEPT_KAIZEN_TARGET} Kaizens / Dept)
+              Factory Participation Proof — {breakdownMonth} (Target = {deptTarget} Kaizens / Dept)
             </p>
             <p className="text-[11px] text-slate-500">
-              Example: 2/4 = 50% · Factory Avg = Sum of all dept % ÷ Total depts
+              Formula: Total Submitted ÷ ({deptTarget} × No. of Depts) × 100 · Pending &amp; Accepted count
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -327,8 +372,7 @@ const MonthlyFactoryParticipationCard: React.FC<MonthlyFactoryParticipationCardP
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-600 font-mono tabular-nums">
-                  Σ {fb.sumOfDeptParticipation.toFixed(0)}% ÷ {fb.deptCount}{' '}
-                  {fb.deptCount === 1 ? 'dept' : 'depts'} ={' '}
+                  {fb.totalSubmitted} ÷ {fb.totalTarget} ({fb.deptCount}×{deptTarget}) ={' '}
                   <strong className="text-slate-900">{fb.avgParticipation.toFixed(1)}%</strong>
                 </p>
                 <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 text-[11px] tabular-nums pr-1">

@@ -350,8 +350,12 @@ const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             </div>
           </form>
 
+          <div className="bg-blue-50 border border-blue-200 rounded-lg px-3.5 py-2.5 text-[11px] text-blue-950 leading-relaxed text-center">
+            <strong className="font-extrabold">Section Heads:</strong> Please share your updated departmental password with your team so they can log in to the Dashboard, submit Kaizens, and view their progress and awards.
+          </div>
+
           <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-            Your new password is private to <strong>{user.department}</strong> and securely synced for future logins. Contact Central Opex (Super Admin) if you ever need a reset.
+            Your new password is private to <strong>{user.department}</strong> and securely synced for future logins. Contact Lean &amp; Transformation Department (Super Admin) if you ever need a reset.
           </p>
 
           <div className="pt-2 border-t border-slate-100">

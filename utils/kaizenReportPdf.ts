@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
-import { KaizenStatus, RankedKaizen } from '../types';
-import { EVALUATION_CRITERIA } from './kaizenScoring';
+import { KaizenStatus, RankedKaizen, SystemConfig } from '../types';
+import { getCriteriaDefinitions } from './kaizenScoring';
 import { loadBothLogos, LoadedImage } from './qrPdf';
 
 function detectImageFormat(dataUrl: string): 'JPEG' | 'PNG' {
@@ -69,7 +69,8 @@ function drawFittedImage(
 async function renderKaizenOnePager(
   pdf: jsPDF,
   k: RankedKaizen,
-  logos: { furnishings: LoadedImage | null; molty: LoadedImage | null }
+  logos: { furnishings: LoadedImage | null; molty: LoadedImage | null },
+  config?: SystemConfig
 ): Promise<void> {
   const pageW = pdf.internal.pageSize.getWidth(); // 210mm
   const pageH = pdf.internal.pageSize.getHeight(); // 297mm
@@ -285,8 +286,9 @@ async function renderKaizenOnePager(
     );
     y += 6.5;
 
-    const rowH = 6.2;
-    EVALUATION_CRITERIA.forEach((c, idx) => {
+    const criteriaList = getCriteriaDefinitions(config);
+    const rowH = Math.min(6.2, Math.max(4.5, 44 / Math.max(1, criteriaList.length)));
+    criteriaList.forEach((c, idx) => {
       const score = k.evaluation?.scores[c.key] ?? 1;
       pdf.setFillColor(idx % 2 === 0 ? 255 : 248, idx % 2 === 0 ? 255 : 250, idx % 2 === 0 ? 255 : 252);
       pdf.setDrawColor(226, 232, 240);
@@ -350,16 +352,20 @@ async function renderKaizenOnePager(
   );
 }
 
-export async function downloadSingleKaizenPdf(k: RankedKaizen): Promise<void> {
+export async function downloadSingleKaizenPdf(
+  k: RankedKaizen,
+  config?: SystemConfig
+): Promise<void> {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const logos = await loadBothLogos();
-  await renderKaizenOnePager(pdf, k, logos);
+  await renderKaizenOnePager(pdf, k, logos, config);
   pdf.save(`Kaizen_Report_${k.id}.pdf`);
 }
 
 export async function downloadPictorialKaizenBookletPdf(
   kaizens: RankedKaizen[],
-  filenamePrefix = 'Master_Kaizen_Pictorial_Report'
+  filenamePrefix = 'Master_Kaizen_Pictorial_Report',
+  config?: SystemConfig
 ): Promise<void> {
   if (kaizens.length === 0) return;
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -367,7 +373,7 @@ export async function downloadPictorialKaizenBookletPdf(
 
   for (let i = 0; i < kaizens.length; i++) {
     if (i > 0) pdf.addPage();
-    await renderKaizenOnePager(pdf, kaizens[i], logos);
+    await renderKaizenOnePager(pdf, kaizens[i], logos, config);
   }
 
   pdf.save(`${filenamePrefix}_${new Date().toISOString().split('T')[0]}.pdf`);

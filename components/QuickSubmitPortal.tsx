@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { CheckCircle2, PlusCircle, LogIn } from 'lucide-react';
-import { Factory, Kaizen, Location } from '../types';
+import { Kaizen, SystemConfig } from '../types';
 import KaizenForm from './KaizenForm';
 import TrademarkStamp from './TrademarkStamp';
 
 interface QuickSubmitPortalProps {
-  initialLocation?: Location;
-  initialFactory?: Factory;
+  initialLocation?: string;
+  initialFactory?: string;
   initialDepartment?: string;
+  systemConfig?: SystemConfig;
   onSubmit: (kaizen: Kaizen) => Promise<void>;
   onGoToLogin: () => void;
 }
@@ -16,6 +17,7 @@ const QuickSubmitPortal: React.FC<QuickSubmitPortalProps> = ({
   initialLocation,
   initialFactory,
   initialDepartment,
+  systemConfig,
   onSubmit,
   onGoToLogin
 }) => {
@@ -138,6 +140,7 @@ const QuickSubmitPortal: React.FC<QuickSubmitPortalProps> = ({
               factory={initialFactory}
               department={initialDepartment}
               allowFacilitySelection={true}
+              systemConfig={systemConfig}
               onSubmit={handleQuickSubmit}
             />
           )}

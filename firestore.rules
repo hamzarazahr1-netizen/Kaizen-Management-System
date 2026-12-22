@@ -10,47 +10,28 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidRating(val) {
-      return val is number && val >= 1 && val <= 3;
+    function isValidShortText(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
 
     function isValidEvaluation(ev) {
       return ev is map &&
              ev.keys().hasAll(['scores', 'aggregateScore', 'percentage']) &&
              ev.scores is map &&
-             ev.scores.keys().hasAll([
-               'problemIdentification',
-               'rootCauseAnalysis',
-               'creativityInnovation',
-               'impactOnResults',
-               'sustainability',
-               'employeeInvolvement',
-               'abilityToYokoten'
-             ]) &&
-             isValidRating(ev.scores.problemIdentification) &&
-             isValidRating(ev.scores.rootCauseAnalysis) &&
-             isValidRating(ev.scores.creativityInnovation) &&
-             isValidRating(ev.scores.impactOnResults) &&
-             isValidRating(ev.scores.sustainability) &&
-             isValidRating(ev.scores.employeeInvolvement) &&
-             isValidRating(ev.scores.abilityToYokoten) &&
-             ev.aggregateScore is number && ev.aggregateScore >= 1 && ev.aggregateScore <= 3 &&
+             ev.scores.size() >= 1 &&
+             ev.scores.size() <= 25 &&
+             ev.aggregateScore is number && ev.aggregateScore >= 0 && ev.aggregateScore <= 5 &&
              ev.percentage is number && ev.percentage >= 0 && ev.percentage <= 100 &&
              (!('evaluatedAt' in ev) || (ev.evaluatedAt is string && ev.evaluatedAt.size() <= 40));
     }
 
     function isValidKaizen(data) {
       return data.keys().hasAll(['department', 'initiator', 'submissionDate', 'type', 'status', 'problem', 'solution', 'month']) &&
-             (!('location' in data) || data.location in ['Karachi', 'Lahore', 'Mirpur']) &&
-             (!('factory' in data) || data.factory in [
-               'Master Lifestyle Pvt. Ltd.',
-               'Master Molty Foam',
-               'Karachi Furniture Factory',
-               'Karachi Molty Foam Port Qasim'
-             ]) &&
-             (!('location' in data) || data.location != 'Mirpur' || data.factory == 'Master Molty Foam') &&
-             data.department is string && data.department.size() <= 100 &&
+             (!('location' in data) || isValidShortText(data.location, 100)) &&
+             (!('factory' in data) || isValidShortText(data.factory, 100)) &&
+             isValidShortText(data.department, 100) &&
              data.initiator is string && data.initiator.size() <= 100 &&
+             (!('workforceType' in data) || data.workforceType in ['Blue Collar', 'White Collar', '']) &&
              data.submissionDate is string && data.submissionDate.size() <= 40 &&
              (!('presentationDate' in data) || (data.presentationDate is string && data.presentationDate.size() <= 40)) &&
              data.month is string && data.month.size() <= 30 &&
@@ -77,22 +58,66 @@ service cloud.firestore {
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll(['locations', 'factories', 'monthlyDeptTarget', 'awards', 'criteria']) &&
+             data.keys().hasOnly(['locations', 'factories', 'monthlyDeptTarget', 'awards', 'criteria', 'updatedAt', 'updatedBy']) &&
+             data.locations is list && data.locations.size() >= 1 && data.locations.size() <= 50 &&
+             data.factories is list && data.factories.size() >= 1 && data.factories.size() <= 50 &&
+             data.monthlyDeptTarget is number && data.monthlyDeptTarget >= 1 && data.monthlyDeptTarget <= 100 &&
+             data.awards is map &&
+             data.awards.firstPlaceBonus is number && data.awards.firstPlaceBonus >= 0 &&
+             data.awards.secondPlaceBonus is number && data.awards.secondPlaceBonus >= 0 &&
+             data.awards.thirdPlaceBonus is number && data.awards.thirdPlaceBonus >= 0 &&
+             data.awards.acceptedImplementedBase is number && data.awards.acceptedImplementedBase >= 0 &&
+             data.awards.acceptedIdeaBase is number && data.awards.acceptedIdeaBase >= 0 &&
+             data.criteria is list && data.criteria.size() >= 1 && data.criteria.size() <= 25 &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 100));
+    }
+
     function isValidDepartmentPassword(data) {
       return data.keys().hasAll(['location', 'factory', 'department', 'password', 'isDefault', 'updatedAt']) &&
              data.keys().hasOnly(['id', 'location', 'factory', 'department', 'password', 'isDefault', 'updatedAt', 'updatedBy']) &&
              (!('id' in data) || isValidId(data.id)) &&
-             data.location in ['Karachi', 'Lahore', 'Mirpur'] &&
-             data.factory in ['Master Lifestyle Pvt. Ltd.', 'Master Molty Foam'] &&
-             (data.location != 'Mirpur' || data.factory == 'Master Molty Foam') &&
-             data.department is string && data.department.size() >= 1 && data.department.size() <= 100 &&
+             isValidShortText(data.location, 100) &&
+             isValidShortText(data.factory, 100) &&
+             isValidShortText(data.department, 100) &&
              data.password is string && data.password.size() >= 1 && data.password.size() <= 64 &&
              data.isDefault is bool &&
              data.updatedAt is string && data.updatedAt.size() <= 40 &&
-             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 100));
+              (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 100));
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll(['name', 'location', 'factory', 'department', 'areaOfImprovement', 'currentBehavior', 'suggestedBehavior', 'status', 'submittedByRole', 'submittedAt']) &&
+             data.keys().hasOnly(['id', 'name', 'location', 'factory', 'department', 'areaOfImprovement', 'currentBehavior', 'suggestedBehavior', 'status', 'adminNote', 'submittedByRole', 'submittedAt', 'createdAt', 'updatedAt']) &&
+             (!('id' in data) || isValidId(data.id)) &&
+             isValidShortText(data.name, 100) &&
+             isValidShortText(data.location, 100) &&
+             isValidShortText(data.factory, 100) &&
+             isValidShortText(data.department, 100) &&
+             isValidShortText(data.areaOfImprovement, 120) &&
+             isValidShortText(data.currentBehavior, 3000) &&
+             isValidShortText(data.suggestedBehavior, 3000) &&
+             data.status in ['New', 'Reviewed', 'Implemented', 'Dismissed'] &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000)) &&
+             data.submittedByRole in ['DEPARTMENT', 'ADMIN'] &&
+             data.submittedAt is string && data.submittedAt.size() <= 40;
+    }
+
+    function isValidPublishedResult(data) {
+      return data.keys().hasAll(['location', 'factory', 'month', 'published', 'publishedAt', 'publishedBy']) &&
+             data.keys().hasOnly(['id', 'location', 'factory', 'month', 'published', 'publishedAt', 'publishedBy', 'updatedAt']) &&
+             (!('id' in data) || isValidId(data.id)) &&
+             isValidShortText(data.location, 100) &&
+             isValidShortText(data.factory, 100) &&
+             isValidShortText(data.month, 30) &&
+             data.published is bool &&
+             data.publishedAt is string && data.publishedAt.size() <= 40 &&
+             isValidShortText(data.publishedBy, 100);
     }
 
     match /kaizens/{kaizenId} {
-      // Departmental and Centralized QR portals use facility/section credentials in-app; strict schema & size validation enforced here
       allow get: if isValidId(kaizenId);
       allow list: if true;
       allow create: if isValidId(kaizenId) && isValidKaizen(request.resource.data);
@@ -101,9 +126,10 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      allow get: if settingId == 'portal';
+      allow get: if settingId == 'portal' || settingId == 'systemConfig';
       allow list: if false;
-      allow create, update: if settingId == 'portal' && isValidPortalSettings(request.resource.data);
+      allow create, update: if (settingId == 'portal' && isValidPortalSettings(request.resource.data)) ||
+                              (settingId == 'systemConfig' && isValidSystemConfig(request.resource.data));
       allow delete: if false;
     }
 
@@ -111,6 +137,21 @@ service cloud.firestore {
       allow get: if isValidId(deptKey);
       allow list: if true;
       allow create, update: if isValidId(deptKey) && isValidDepartmentPassword(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /suggestions/{suggestionId} {
+      allow get: if isValidId(suggestionId);
+      allow list: if true;
+      allow create: if isValidId(suggestionId) && isValidSuggestion(request.resource.data);
+      allow update: if isValidId(suggestionId) && isValidSuggestion(request.resource.data);
+      allow delete: if isValidId(suggestionId);
+    }
+
+    match /publishedResults/{pubId} {
+      allow get: if isValidId(pubId);
+      allow list: if true;
+      allow create, update: if isValidId(pubId) && isValidPublishedResult(request.resource.data);
       allow delete: if false;
     }
   }

@@ -341,7 +341,7 @@ function drawPageChrome(
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.2);
   pdf.setTextColor(156, 163, 175);
-  pdf.text('TM Developed by Hamza Raza -AM Opex', pageW - 13, pageH - 12.2, { align: 'right' });
+  pdf.text('TM Developed by Lean & Transformation Department-Master lifestyle Karachi.', pageW - 13, pageH - 12.2, { align: 'right' });
 }
 
 function drawBilingualStepCard(
@@ -1023,22 +1023,22 @@ export async function downloadBilingualUserGuidePdf(): Promise<void> {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
   pdf.setTextColor(5, 150, 105);
-  pdf.text('2. Factory Average Participation %', rx + 3, y4 + 16.5);
+  pdf.text('2. Factory Overall Participation %', rx + 3, y4 + 16.5);
   pdf.setFont('courier', 'bold');
-  pdf.setFontSize(7.6);
+  pdf.setFontSize(7.3);
   pdf.setTextColor(15, 23, 42);
-  pdf.text('Sum of Dept % ÷ No. of Depts', rx + 3, y4 + 22);
+  pdf.text('Total Submitted ÷ (4 × Depts)', rx + 3, y4 + 22);
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.4);
+  pdf.setFontSize(7.2);
   pdf.setTextColor(51, 65, 85);
   const facExLines = pdf.splitTextToSize(
-    'Example (Molty Foam — 5 sections): If each section is 25%, average = (25+25+25+25+25) ÷ 5 = 25%.',
+    'Example (5 sections × 4 = 20 target): 5 Kaizens received (incl. Pending) = 5 ÷ 20 = 25%.',
     halfW - 6
   );
   pdf.text(facExLines, rx + 3, y4 + 26.8, { lineHeightFactor: 1.32 });
 
   const facFormUr = renderUrduCanvas(
-    'فیکٹری اوسط = تمام ڈیپارٹمنٹس کی شرکت (%) کا مجموعہ ÷ کل ڈیپارٹمنٹس۔ (5 سیکشن × 25% = 125 ÷ 5 = 25%)',
+    'فیکٹری شرکت = کل جمع شدہ کائزن ÷ (4 × کل ڈیپارٹمنٹس)۔ (5 سیکشن کا ہدف 20، اگر 5 کائزن ملیں تو 25%)',
     {
       widthMm: halfW - 6,
       fontSizePx: 20.5,

@@ -12,7 +12,7 @@ const TrademarkStamp: React.FC<TrademarkStampProps> = ({ variant = 'light', clas
         variant === 'dark' ? 'text-slate-300/65' : 'text-slate-400/75'
       } ${className}`}
     >
-      ™ Developed by Hamza Raza -AM Opex
+      ™ Developed by Lean &amp; Transformation Department-Master lifestyle Karachi.
     </p>
   );
 };

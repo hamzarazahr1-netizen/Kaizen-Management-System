@@ -309,13 +309,13 @@ const UserGuideView: React.FC = () => {
               </p>
             </div>
             <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200">
-              <p className="font-extrabold text-emerald-900">Factory Average Participation %</p>
-              <p className="font-mono text-slate-800 mt-0.5">Sum of all dept % ÷ No. of departments</p>
+              <p className="font-extrabold text-emerald-900">Factory Overall Participation %</p>
+              <p className="font-mono text-slate-800 mt-0.5">All Submitted Kaizens ÷ (4 × No. of Depts) × 100</p>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                Example: Molty Foam (5 sections) each at 25% → (25×5) ÷ 5 = <strong>25.0%</strong>
+                Example: Molty Foam (5 sections × 4 = 20 target). If 5 Kaizens submitted (incl. Pending &amp; Accepted) → 5 ÷ 20 = <strong>25.0%</strong>
               </p>
               <p dir="rtl" style={URDU_FONT_STYLE} className="text-right text-emerald-950 mt-1 leading-[1.9]">
-                فیکٹری کی اوسط شرکت = تمام ڈیپارٹمنٹس کی شرکت (%) کا مجموعہ ÷ کل ڈیپارٹمنٹس کی تعداد۔
+                فیکٹری کی مجموعی شرکت = تمام جمع شدہ کائزن (بشمول پینڈنگ اور منظور شدہ) ÷ (4 × کل ڈیپارٹمنٹس)۔ مثلاً 5 سیکشن کا ہدف 20 ہے اور 5 کائزن جمع ہوں تو 25% شرکت۔
               </p>
             </div>
           </div>

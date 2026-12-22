@@ -28,7 +28,7 @@ const toSlug = (val: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-export function getFactoryCode(factory: Factory): string {
+export function getFactoryCode(factory: string): string {
   return factory === Factory.MASTER_MOLTY_FOAM ? 'mf' : 'ls';
 }
 
@@ -137,7 +137,7 @@ export function buildCentralizedQuickSubmitUrl(customBaseUrl?: string): string {
 }
 
 export function buildQuickSubmitUrl(
-  factory?: Factory,
+  factory?: string,
   department?: string,
   customBaseUrl?: string
 ): string {
@@ -152,8 +152,8 @@ export function buildQuickSubmitUrl(
 
 export interface ParsedQuickSubmitTarget {
   isQuickSubmit: boolean;
-  location?: Location;
-  factory?: Factory;
+  location?: string;
+  factory?: string;
   department?: string;
 }
 
@@ -173,7 +173,7 @@ export function parseQuickSubmitFromUrl(): ParsedQuickSubmitTarget | null {
   const rawFactory = (params.get('f') || params.get('factory') || '').trim().toLowerCase();
   const rawDept = (params.get('d') || params.get('dept') || '').trim().toLowerCase();
 
-  let matchedLocation: Location | undefined;
+  let matchedLocation: string | undefined;
   if (rawLoc) {
     if (rawLoc === 'k' || rawLoc === 'khi' || rawLoc === 'karachi') matchedLocation = Location.KARACHI;
     else if (rawLoc === 'l' || rawLoc === 'lhr' || rawLoc === 'lahore') matchedLocation = Location.LAHORE;
@@ -183,7 +183,7 @@ export function parseQuickSubmitFromUrl(): ParsedQuickSubmitTarget | null {
     }
   }
 
-  let matchedFactory: Factory | undefined;
+  let matchedFactory: string | undefined;
   if (rawFactory) {
     if (rawFactory === 'ff' || rawFactory === 'ls' || rawFactory === 'furniture' || rawFactory === 'lifestyle') {
       matchedFactory = Factory.MASTER_LIFESTYLE;

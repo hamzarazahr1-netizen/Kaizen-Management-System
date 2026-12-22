@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   User,
   Kaizen,
@@ -6,21 +6,27 @@ import {
   MONTHS,
   KaizenType,
   KaizenImpact,
-  Location,
-  LOCATIONS,
-  Factory,
-  LOCATION_FACTORIES,
   KaizenCriteriaScores,
   RankedKaizen,
-  getFactoriesForLocation,
-  getDepartmentsForFactory,
-  getShortFactoryName,
+  SystemConfig,
+  PortalFilters,
+  PublishedResultRecord,
+  buildPublishedResultId,
+  WorkforceType,
+  canDeleteKaizen,
   isSuperAdmin,
   isLocationAdmin
 } from '../types';
 import {
-  EVALUATION_CRITERIA,
-  DEFAULT_CRITERIA_SCORES,
+  DEFAULT_SYSTEM_CONFIG,
+  getConfigDepartmentsForFactory,
+  getConfigFactoriesForLocation,
+  getConfigLocations,
+  getConfigShortFactoryName
+} from '../utils/systemConfig';
+import {
+  getCriteriaDefinitions,
+  buildDefaultCriteriaScores,
   calculateKaizenEvaluation,
   enrichKaizensWithRankings,
   getBaseKaizenReward
@@ -40,15 +46,24 @@ import {
   Trash2,
   Save,
   AlertTriangle,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  Camera,
   X
 } from 'lucide-react';
+import FilterNoticeBanner from './FilterNoticeBanner';
 import TrademarkStamp from './TrademarkStamp';
+import { downloadDailySnapshotPng } from '../utils/snapshotImage';
+
+const PAGE_SIZE = 40;
 
 interface AdminEditDraft {
-  location: Location;
-  factory: Factory;
+  location: string;
+  factory: string;
   department: string;
   initiator: string;
+  workforceType: WorkforceType | '';
   type: KaizenType;
   month: string;
   presentationDate: string;
@@ -60,10 +75,63 @@ interface AdminEditDraft {
   afterImg: string;
 }
 
+const parseReadableError = (err: unknown, fallback: string): string => {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message || fallback;
+  if (msg.startsWith('{') && msg.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(msg) as { error?: string };
+      if (parsed.error) return parsed.error;
+    } catch {
+      return msg;
+    }
+  }
+  return msg;
+};
+
+const downloadKaizenImage = (dataUrlOrSrc: string, filename: string) => {
+  try {
+    if (!dataUrlOrSrc) return;
+    if (dataUrlOrSrc.startsWith('data:')) {
+      const parts = dataUrlOrSrc.split(',');
+      const header = parts[0] || '';
+      const base64 = parts[1] || '';
+      const mimeMatch = header.match(/data:([^;]+);base64/i);
+      const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+      const byteString = atob(base64);
+      const buffer = new Uint8Array(byteString.length);
+      for (let i = 0; i < byteString.length; i += 1) {
+        buffer[i] = byteString.charCodeAt(i);
+      }
+      const blob = new Blob([buffer], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = dataUrlOrSrc;
+    link.download = filename;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch {
+    // Silent fallback avoided via caller error handler if needed
+  }
+};
+
 const compressImageFile = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
-    if (file.size > 5 * 1024 * 1024) {
-      reject(new Error('Image file too large. Please select an image under 5MB.'));
+    if (file.size > 6 * 1024 * 1024) {
+      reject(new Error('Image file too large. Please select an image under 6MB.'));
       return;
     }
     const reader = new FileReader();
@@ -72,19 +140,32 @@ const compressImageFile = (file: File): Promise<string> => {
       const img = new Image();
       img.src = String(reader.result || '');
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800;
-        let width = img.width;
-        let height = img.height;
-        if (width > MAX_WIDTH) {
-          height *= MAX_WIDTH / width;
-          width = MAX_WIDTH;
+        const maxSideSteps = [720, 620, 520];
+        const qualitySteps = [0.64, 0.52, 0.42];
+        let best = '';
+        for (let i = 0; i < maxSideSteps.length; i += 1) {
+          const MAX_SIDE = maxSideSteps[i];
+          const quality = qualitySteps[i];
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+          if (width > MAX_SIDE || height > MAX_SIDE) {
+            const ratio = Math.min(MAX_SIDE / width, MAX_SIDE / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+          }
+          best = canvas.toDataURL('image/jpeg', quality);
+          if (best.length <= 380000) break;
         }
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.7).slice(0, 900000));
+        resolve(best.slice(0, 440000));
       };
       img.onerror = () =>
         reject(new Error('Unsupported or unreadable image format. Please choose a JPG or PNG photo.'));
@@ -96,31 +177,87 @@ const compressImageFile = (file: File): Promise<string> => {
 interface RecordsProps {
   user: User;
   kaizens: Kaizen[];
+  rankedKaizens?: RankedKaizen[];
+  systemConfig?: SystemConfig;
+  filters?: PortalFilters;
+  onFiltersChange?: React.Dispatch<React.SetStateAction<PortalFilters>>;
+  publishedResults?: PublishedResultRecord[];
   onUpdate: (kaizen: Kaizen) => Promise<void> | void;
   onDelete?: (kaizenId: string) => Promise<void>;
   onDeleteAll?: () => Promise<number>;
 }
 
-const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, onDeleteAll }) => {
+const Records: React.FC<RecordsProps> = ({
+  user,
+  kaizens,
+  rankedKaizens: preRankedKaizens,
+  systemConfig,
+  filters,
+  onFiltersChange,
+  publishedResults = [],
+  onUpdate,
+  onDelete,
+  onDeleteAll
+}) => {
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const awards = activeConfig.awards;
+  const criteriaDefs = useMemo(() => getCriteriaDefinitions(activeConfig), [activeConfig]);
+  const defaultScores = useMemo(() => buildDefaultCriteriaScores(activeConfig), [activeConfig]);
+  const locations = useMemo(() => getConfigLocations(activeConfig), [activeConfig]);
+
   const userIsSuperAdmin = isSuperAdmin(user);
   const userIsLocationAdmin = isLocationAdmin(user);
-  const rankedKaizens = useMemo(() => enrichKaizensWithRankings(kaizens), [kaizens]);
+  const rankedKaizens = useMemo(
+    () => preRankedKaizens || enrichKaizensWithRankings(kaizens, activeConfig),
+    [preRankedKaizens, kaizens, activeConfig]
+  );
 
-  const [locationFilter, setLocationFilter] = useState<'All' | Location>(
-    userIsSuperAdmin ? 'All' : (user.location as Location)
-  );
-  const [factoryFilter, setFactoryFilter] = useState<'All' | Factory>(
-    user.role === 'ADMIN' ? 'All' : (user.factory as Factory)
-  );
-  const [monthFilter, setMonthFilter] = useState('All');
+  const [localFilters, setLocalFilters] = useState<PortalFilters>({
+    location: userIsSuperAdmin ? 'All' : String(user.location),
+    factory: user.role === 'ADMIN' ? 'All' : String(user.factory),
+    dept: user.role === 'ADMIN' ? 'All' : user.department,
+    month: 'All'
+  });
+
+  const activeFilters = filters || localFilters;
+  const updateFilters = (patch: Partial<PortalFilters>) => {
+    const updater = (prev: PortalFilters): PortalFilters => ({ ...prev, ...patch });
+    if (onFiltersChange) {
+      onFiltersChange(updater);
+    } else {
+      setLocalFilters(updater);
+    }
+  };
+
+  const locationFilter = userIsSuperAdmin ? activeFilters.location : String(user.location);
+  const factoryFilter = user.role === 'ADMIN' ? activeFilters.factory : String(user.factory);
+  const monthFilter = activeFilters.month;
+  const deptFilter = user.role === 'ADMIN' ? activeFilters.dept : user.department;
+
+  const setMonthFilter = (val: string) => updateFilters({ month: val });
+  const setDeptFilter = (val: string) => updateFilters({ dept: val });
+
+  const publishedKeySet = useMemo(() => {
+    const set = new Set<string>();
+    publishedResults.forEach((r) => {
+      if (r.published) {
+        set.add(buildPublishedResultId(r.location, r.factory, r.month));
+      }
+    });
+    return set;
+  }, [publishedResults]);
+
+  const isPublishedRecord = (k: RankedKaizen): boolean =>
+    publishedKeySet.has(buildPublishedResultId(k.location, k.factory, k.month));
+
   const [statusFilter, setStatusFilter] = useState('All');
-  const [deptFilter, setDeptFilter] = useState(user.role === 'ADMIN' ? 'All' : user.department);
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedKaizenId, setSelectedKaizenId] = useState<string | null>(null);
   const [feedbackDraft, setFeedbackDraft] = useState('');
   const [decisionMode, setDecisionMode] = useState<'NONE' | 'ACCEPT' | 'REJECT'>('NONE');
-  const [criteriaDraft, setCriteriaDraft] = useState<KaizenCriteriaScores>(DEFAULT_CRITERIA_SCORES);
+  const [criteriaDraft, setCriteriaDraft] = useState<KaizenCriteriaScores>(defaultScores);
   const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [editDraft, setEditDraft] = useState<AdminEditDraft | null>(null);
   const [editError, setEditError] = useState('');
@@ -128,6 +265,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
   const [isSavingModal, setIsSavingModal] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingBooklet, setIsExportingBooklet] = useState(false);
+  const [isExportingSnapshot, setIsExportingSnapshot] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<RankedKaizen | null>(null);
@@ -143,30 +281,34 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     [rankedKaizens, selectedKaizenId]
   );
 
-  const availableFactories = useMemo(() => getFactoriesForLocation(locationFilter), [locationFilter]);
+  const availableFactories = useMemo(
+    () => getConfigFactoriesForLocation(locationFilter, activeConfig),
+    [locationFilter, activeConfig]
+  );
   const availableDepts = useMemo(() => {
-    if (factoryFilter !== 'All') return getDepartmentsForFactory(factoryFilter);
-    if (availableFactories.length === 1) return getDepartmentsForFactory(availableFactories[0]);
-    return getDepartmentsForFactory('All');
-  }, [factoryFilter, availableFactories]);
+    if (factoryFilter !== 'All') return getConfigDepartmentsForFactory(factoryFilter, activeConfig);
+    if (availableFactories.length === 1) return getConfigDepartmentsForFactory(availableFactories[0], activeConfig);
+    return getConfigDepartmentsForFactory('All', activeConfig);
+  }, [factoryFilter, availableFactories, activeConfig]);
 
-  const handleLocationFilterChange = (val: 'All' | Location) => {
-    setLocationFilter(val);
-    const allowedFactories = getFactoriesForLocation(val);
+  const handleLocationFilterChange = (val: string) => {
+    const allowedFactories = getConfigFactoriesForLocation(val, activeConfig);
     if (factoryFilter !== 'All' && !allowedFactories.includes(factoryFilter)) {
-      setFactoryFilter('All');
-      setDeptFilter('All');
+      updateFilters({ location: val, factory: 'All', dept: 'All' });
+    } else {
+      updateFilters({ location: val });
     }
   };
 
-  const handleFactoryFilterChange = (val: 'All' | Factory) => {
-    setFactoryFilter(val);
+  const handleFactoryFilterChange = (val: string) => {
     if (val !== 'All') {
-      const units = getDepartmentsForFactory(val);
+      const units = getConfigDepartmentsForFactory(val, activeConfig);
       if (deptFilter !== 'All' && !units.includes(deptFilter)) {
-        setDeptFilter('All');
+        updateFilters({ factory: val, dept: 'All' });
+        return;
       }
     }
+    updateFilters({ factory: val });
   };
 
   const activeMonthsInRecords = useMemo(() => {
@@ -198,12 +340,27 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     });
   }, [rankedKaizens, locationFilter, factoryFilter, monthFilter, statusFilter, deptFilter, searchQuery, user]);
 
-  const liveEvaluationPreview = useMemo(() => calculateKaizenEvaluation(criteriaDraft), [criteriaDraft]);
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [locationFilter, factoryFilter, monthFilter, statusFilter, deptFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedRows = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
+
+  const liveEvaluationPreview = useMemo(
+    () => calculateKaizenEvaluation(criteriaDraft, activeConfig),
+    [criteriaDraft, activeConfig]
+  );
 
   const openModal = (k: RankedKaizen) => {
     setSelectedKaizenId(k.id);
     setFeedbackDraft(k.feedback || '');
-    setCriteriaDraft(k.evaluation?.scores || DEFAULT_CRITERIA_SCORES);
+    setCriteriaDraft({ ...defaultScores, ...(k.evaluation?.scores || {}) });
     setIsEditingDetails(false);
     setEditError('');
     setEditNotice('');
@@ -212,6 +369,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
       factory: k.factory,
       department: k.department,
       initiator: k.initiator || '',
+      workforceType: k.workforceType || '',
       type: k.type,
       month: k.month,
       presentationDate: k.presentationDate || '',
@@ -237,6 +395,31 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     }
   };
 
+  const hasUnsavedDraftChanges = useMemo(() => {
+    if (!selectedKaizen || !editDraft || user.role !== 'ADMIN') return false;
+    return (
+      editDraft.location !== selectedKaizen.location ||
+      editDraft.factory !== selectedKaizen.factory ||
+      editDraft.department !== selectedKaizen.department ||
+      editDraft.initiator !== (selectedKaizen.initiator || '') ||
+      editDraft.workforceType !== (selectedKaizen.workforceType || '') ||
+      editDraft.type !== selectedKaizen.type ||
+      editDraft.month !== selectedKaizen.month ||
+      editDraft.presentationDate !== (selectedKaizen.presentationDate || '') ||
+      editDraft.problem !== (selectedKaizen.problem || '') ||
+      editDraft.solution !== (selectedKaizen.solution || '') ||
+      editDraft.challenges !== (selectedKaizen.challenges || '') ||
+      editDraft.beforeImg !== (selectedKaizen.beforeImg || '') ||
+      editDraft.afterImg !== (selectedKaizen.afterImg || '') ||
+      feedbackDraft !== (selectedKaizen.feedback || '') ||
+      Boolean(editDraft.impact.costSaving) !== Boolean(selectedKaizen.impact?.costSaving) ||
+      Boolean(editDraft.impact.productivity) !== Boolean(selectedKaizen.impact?.productivity) ||
+      Boolean(editDraft.impact.quality) !== Boolean(selectedKaizen.impact?.quality) ||
+      Boolean(editDraft.impact.safety) !== Boolean(selectedKaizen.impact?.safety) ||
+      Boolean(editDraft.impact.delivery) !== Boolean(selectedKaizen.impact?.delivery)
+    );
+  }, [selectedKaizen, editDraft, feedbackDraft, user.role]);
+
   const buildEditedPayload = (base: RankedKaizen): Kaizen | null => {
     if (!editDraft) return base;
     const cleanProblem = editDraft.problem.trim().slice(0, 10000);
@@ -247,9 +430,11 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
       return null;
     }
 
-    const safeLocation = userIsLocationAdmin ? (user.location as Location) : editDraft.location;
-    const safeFactory =
-      safeLocation === Location.MIRPUR ? Factory.MASTER_MOLTY_FOAM : editDraft.factory;
+    const safeLocation = userIsLocationAdmin ? String(user.location) : editDraft.location;
+    const allowedFactories = getConfigFactoriesForLocation(safeLocation, activeConfig);
+    const safeFactory = allowedFactories.includes(editDraft.factory)
+      ? editDraft.factory
+      : allowedFactories[0] || editDraft.factory;
 
     return {
       ...base,
@@ -257,6 +442,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
       factory: safeFactory,
       department: editDraft.department.slice(0, 100),
       initiator: cleanInitiator,
+      workforceType: editDraft.workforceType,
       type: editDraft.type,
       month: editDraft.month.slice(0, 30),
       presentationDate: editDraft.presentationDate.slice(0, 40),
@@ -285,7 +471,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
         `${slot === 'afterImg' ? 'After' : 'Before'} photo staged — click Save Edits or Confirm decision to apply.`
       );
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Unable to load image.');
+      setEditError(parseReadableError(err, 'Unable to load image.'));
     }
   };
 
@@ -300,7 +486,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     try {
       const recalculatedBase =
         merged.status === KaizenStatus.ACCEPTED
-          ? getBaseKaizenReward({ status: KaizenStatus.ACCEPTED, type: merged.type })
+          ? getBaseKaizenReward({ status: KaizenStatus.ACCEPTED, type: merged.type }, activeConfig)
           : 0;
       await onUpdate({
         ...merged,
@@ -308,9 +494,9 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
         feedback: feedbackDraft.trim().slice(0, 5000)
       });
       setIsEditingDetails(false);
-      setEditNotice('Updated Kaizen details & photos saved to cloud.');
+      setEditNotice('All Kaizen changes & photos saved to cloud database.');
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save changes.');
+      setEditError(parseReadableError(err, 'Failed to save changes. Please verify your internet connection.'));
     } finally {
       setIsSavingModal(false);
     }
@@ -322,8 +508,8 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     const merged = buildEditedPayload(selectedKaizen);
     if (!merged) return;
 
-    const evaluation = calculateKaizenEvaluation(criteriaDraft);
-    const baseReward = getBaseKaizenReward({ status: KaizenStatus.ACCEPTED, type: merged.type });
+    const evaluation = calculateKaizenEvaluation(criteriaDraft, activeConfig);
+    const baseReward = getBaseKaizenReward({ status: KaizenStatus.ACCEPTED, type: merged.type }, activeConfig);
 
     setIsSavingModal(true);
     try {
@@ -336,7 +522,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
       });
       setSelectedKaizenId(null);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save acceptance.');
+      setEditError(parseReadableError(err, 'Failed to save acceptance.'));
     } finally {
       setIsSavingModal(false);
     }
@@ -359,7 +545,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
       });
       setSelectedKaizenId(null);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save rejection.');
+      setEditError(parseReadableError(err, 'Failed to save rejection.'));
     } finally {
       setIsSavingModal(false);
     }
@@ -368,7 +554,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
   const handleDownloadSinglePdf = async (k: RankedKaizen) => {
     setDownloadingPdfId(k.id);
     try {
-      await downloadSingleKaizenPdf(k);
+      await downloadSingleKaizenPdf(k, activeConfig);
     } finally {
       setDownloadingPdfId(null);
     }
@@ -383,7 +569,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
         rankedKaizens,
         monthFilter,
         userIsLocationAdmin ? `Master_${user.location}_Kaizen_Records` : 'Master_Kaizen_Pictorial_Records',
-        userIsLocationAdmin ? (user.location as Location) : 'ALL'
+        userIsLocationAdmin ? user.location : 'ALL'
       );
     } finally {
       setIsExportingExcel(false);
@@ -394,7 +580,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     if (filtered.length === 0) return;
     setIsExportingBooklet(true);
     try {
-      await downloadPictorialKaizenBookletPdf(filtered, 'Master_Kaizen_OnePager_Booklet');
+      await downloadPictorialKaizenBookletPdf(filtered, 'Master_Kaizen_OnePager_Booklet', activeConfig);
     } finally {
       setIsExportingBooklet(false);
     }
@@ -442,8 +628,91 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
     }
   };
 
+  const handleExportRecordsSnapshot = async () => {
+    if (isExportingSnapshot) return;
+    setIsExportingSnapshot(true);
+    try {
+      const locLabel = userIsSuperAdmin
+        ? locationFilter === 'All'
+          ? 'All Pakistan'
+          : locationFilter
+        : String(user.location);
+      const facLabel =
+        user.role === 'ADMIN'
+          ? factoryFilter === 'All'
+            ? userIsLocationAdmin
+              ? `All ${user.location} Factories`
+              : 'All Factories'
+            : factoryFilter
+          : String(user.factory);
+      const secLabel =
+        user.role === 'ADMIN'
+          ? deptFilter === 'All'
+            ? 'All Sections'
+            : deptFilter
+          : user.department;
+      const monLabel = monthFilter === 'All' ? 'All Months' : monthFilter;
+
+      const deptTarget = activeConfig.monthlyDeptTarget;
+      const monthsCount = monthFilter === 'All' ? Math.max(1, activeMonthsInRecords.length) : 1;
+
+      const sectionCountMap = new Map<string, number>();
+      filtered.forEach((k) => {
+        const key = `${k.department}${factoryFilter === 'All' ? ` (${k.location.slice(0, 3)})` : ''}`;
+        sectionCountMap.set(key, (sectionCountMap.get(key) || 0) + 1);
+      });
+
+      const sections = Array.from(sectionCountMap.entries())
+        .map(([name, submissions]) => {
+          const t = deptTarget * monthsCount;
+          return {
+            name,
+            submissions,
+            target: t,
+            participation: t > 0 ? (submissions / t) * 100 : 0
+          };
+        })
+        .sort((a, b) => b.submissions - a.submissions)
+        .slice(0, 22);
+
+      const distinctUnits = Math.max(1, sections.length);
+      const targetTotal = distinctUnits * deptTarget * monthsCount;
+
+      await downloadDailySnapshotPng({
+        title: 'Kaizen Records Summary Snapshot',
+        subtitle: `Status Filter: ${statusFilter}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`,
+        locationLabel: locLabel,
+        factoryLabel: facLabel,
+        sectionLabel: secLabel,
+        monthLabel: monLabel,
+        totalReceived: filtered.length,
+        ideasCount: filtered.filter((k) => k.type === KaizenType.IDEA).length,
+        implCount: filtered.filter((k) => k.type === KaizenType.IMPLEMENTED).length,
+        acceptedCount: filtered.filter((k) => k.status === KaizenStatus.ACCEPTED).length,
+        pendingCount: filtered.filter((k) => k.status === KaizenStatus.PENDING).length,
+        rejectedCount: filtered.filter((k) => k.status === KaizenStatus.REJECTED).length,
+        participationPct: targetTotal > 0 ? (filtered.length / targetTotal) * 100 : 0,
+        targetTotal,
+        deptTarget,
+        sections,
+        filename: `Kaizen_Records_Snapshot_${locLabel}_${monLabel}`
+      });
+    } finally {
+      setIsExportingSnapshot(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Mandatory Filter Reminder Banner */}
+      <FilterNoticeBanner
+        user={user}
+        locationFilter={locationFilter}
+        factoryFilter={factoryFilter}
+        deptFilter={deptFilter}
+        monthFilter={monthFilter}
+      />
+
       {deleteSuccessNotice && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3">
           <span>{deleteSuccessNotice}</span>
@@ -468,11 +737,11 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                     <label className="block text-xs font-bold text-slate-600 mb-1.5">Location</label>
                     <select
                       value={locationFilter}
-                      onChange={(e) => handleLocationFilterChange(e.target.value as 'All' | Location)}
+                      onChange={(e) => handleLocationFilterChange(e.target.value)}
                       className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
                     >
-                      <option value="All">All Locations (3)</option>
-                      {LOCATIONS.map((loc) => (
+                      <option value="All">All Locations ({locations.length})</option>
+                      {locations.map((loc) => (
                         <option key={loc} value={loc}>{loc}</option>
                       ))}
                     </select>
@@ -490,7 +759,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                   <label className="block text-xs font-bold text-slate-600 mb-1.5">Factory</label>
                   <select
                     value={factoryFilter}
-                    onChange={(e) => handleFactoryFilterChange(e.target.value as 'All' | Factory)}
+                    onChange={(e) => handleFactoryFilterChange(e.target.value)}
                     className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
                   >
                     <option value="All">
@@ -573,6 +842,17 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={handleExportRecordsSnapshot}
+              disabled={isExportingSnapshot}
+              className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              title="Download WhatsApp-ready PNG picture of current filtered records"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{isExportingSnapshot ? 'Capturing...' : 'WhatsApp Image (PNG)'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportExcelWithPhotos}
               disabled={isExportingExcel || filtered.length === 0}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
@@ -633,13 +913,13 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
               <th className="px-4 py-3.5">Initiator</th>
               <th className="px-4 py-3.5">Type & Photos</th>
               <th className="px-4 py-3.5">Status</th>
-              <th className="px-4 py-3.5">Criteria Score & Position</th>
+              <th className="px-4 py-3.5">{user.role === 'ADMIN' ? 'Criteria Score & Position' : 'Final Position'}</th>
               <th className="px-4 py-3.5 text-right">Reward (PKR)</th>
               <th className="px-4 py-3.5 text-center">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
-            {filtered.map((k) => (
+            {paginatedRows.map((k) => (
               <tr key={k.id} className="hover:bg-slate-50 transition-colors">
                 <td className="px-4 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
                   {k.id}
@@ -649,11 +929,16 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                 </td>
                 {user.role === 'ADMIN' && (
                   <td className="px-4 py-3.5 font-semibold text-slate-700 whitespace-nowrap">
-                    {k.location} <span className="text-slate-300">·</span> {getShortFactoryName(k.factory)}
+                    {k.location} <span className="text-slate-300">·</span> {getConfigShortFactoryName(k.factory, activeConfig)}
                   </td>
                 )}
                 <td className="px-4 py-3.5 font-bold text-slate-900">{k.department}</td>
-                <td className="px-4 py-3.5 font-semibold text-blue-700">{k.initiator}</td>
+                <td className="px-4 py-3.5">
+                  <span className="font-semibold text-blue-700 block">{k.initiator}</span>
+                  {k.workforceType && (
+                    <span className="text-[10px] font-medium text-slate-400">{k.workforceType}</span>
+                  )}
+                </td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
                   <span>{k.type}</span>
                   {(k.beforeImg || k.afterImg) && (
@@ -677,34 +962,57 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                   </span>
                 </td>
                 <td className="px-4 py-3.5 tabular-nums whitespace-nowrap">
-                  {k.evaluation ? (
-                    <div>
-                      <span className="font-bold text-slate-900">
-                        {k.evaluation.aggregateScore.toFixed(2)} ({k.evaluation.percentage}%)
+                  {user.role === 'ADMIN' ? (
+                    k.evaluation ? (
+                      <div>
+                        <span className="font-bold text-slate-900">
+                          {k.evaluation.aggregateScore.toFixed(2)} ({k.evaluation.percentage}%)
+                        </span>
+                        <span
+                          className={`block text-[11px] font-bold ${
+                            k.position === 1
+                              ? 'text-emerald-700'
+                              : k.position === 2
+                                ? 'text-blue-700'
+                                : k.position === 3
+                                  ? 'text-amber-700'
+                                  : 'text-slate-400'
+                          }`}
+                        >
+                          {k.positionLabel}
+                          {k.position && (
+                            <span className="ml-1 text-[10px] font-semibold text-slate-400">
+                              {isPublishedRecord(k) ? '(Pub.)' : '(Draft)'}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">
+                        {k.status === KaizenStatus.ACCEPTED ? 'Awaiting Scoring' : '—'}
                       </span>
-                      <span
-                        className={`block text-[11px] font-bold ${
-                          k.position === 1
-                            ? 'text-emerald-700'
-                            : k.position === 2
-                              ? 'text-blue-700'
-                              : k.position === 3
-                                ? 'text-amber-700'
-                                : 'text-slate-400'
-                        }`}
-                      >
-                        {k.positionLabel}
-                      </span>
-                    </div>
+                    )
+                  ) : isPublishedRecord(k) && k.position ? (
+                    <span
+                      className={`font-bold ${
+                        k.position === 1
+                          ? 'text-emerald-700'
+                          : k.position === 2
+                            ? 'text-blue-700'
+                            : 'text-amber-700'
+                      }`}
+                    >
+                      {k.positionLabel}
+                    </span>
                   ) : (
-                    <span className="text-slate-400">
-                      {k.status === KaizenStatus.ACCEPTED ? 'Awaiting Scoring' : '—'}
+                    <span className="text-slate-400 text-[11px]">
+                      {k.status === KaizenStatus.ACCEPTED ? 'Pending Announcement' : '—'}
                     </span>
                   )}
                 </td>
                 <td className="px-4 py-3.5 text-right font-bold tabular-nums whitespace-nowrap">
                   <span className="text-slate-900">{k.totalReward.toLocaleString()}</span>
-                  {k.positionBonus > 0 && (
+                  {k.positionBonus > 0 && (user.role === 'ADMIN' || isPublishedRecord(k)) && (
                     <span className="block text-[10px] text-emerald-700 font-semibold">
                       {k.baseReward} + {k.positionBonus} Pos.
                     </span>
@@ -729,7 +1037,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                       <FileDown className="w-3.5 h-3.5" />
                       <span>{downloadingPdfId === k.id ? '...' : 'PDF'}</span>
                     </button>
-                    {userIsSuperAdmin && onDelete && (
+                    {onDelete && canDeleteKaizen(user, k.location) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -756,12 +1064,42 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
             )}
           </tbody>
         </table>
+        {totalPages > 1 && (
+          <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-slate-600 font-medium tabular-nums">
+              Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} of {filtered.length} records
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage === 1}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 font-bold flex items-center gap-1 disabled:opacity-40"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Prev</span>
+              </button>
+              <span className="font-bold text-slate-700 tabular-nums px-1">
+                Page {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage === totalPages}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 font-bold flex items-center gap-1 disabled:opacity-40"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Review, Judgment Criteria & Report Modal */}
       {selectedKaizen && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-[200]">
-          <div className="bg-white rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto border border-slate-200">
+          <div className="bg-white rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto border border-slate-200 animate-modal-pop">
             <div className="p-5 sm:p-6 border-b border-slate-800 flex flex-wrap justify-between items-center gap-4 bg-slate-900 text-white sticky top-0 z-10">
               <div>
                 <div className="flex items-center gap-3">
@@ -775,6 +1113,17 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {user.role === 'ADMIN' && editDraft && (isEditingDetails || hasUnsavedDraftChanges) && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDetailsOnly}
+                    disabled={isSavingModal}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3.5 py-2 rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-60 shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingModal ? 'Saving...' : 'Save Changes'}</span>
+                  </button>
+                )}
                 {user.role === 'ADMIN' && editDraft && (
                   <button
                     type="button"
@@ -789,7 +1138,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                     }`}
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    <span>{isEditingDetails ? 'Done Editing Text' : 'Edit Details & Photos'}</span>
+                    <span>{isEditingDetails ? 'Hide Editor' : 'Edit Details & Photos'}</span>
                   </button>
                 )}
                 <button
@@ -801,7 +1150,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                   <FileDown className="w-3.5 h-3.5" />
                   <span>{downloadingPdfId === selectedKaizen.id ? 'Generating...' : 'Download 1-Page PDF'}</span>
                 </button>
-                {userIsSuperAdmin && onDelete && (
+                {onDelete && canDeleteKaizen(user, selectedKaizen.location) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -880,15 +1229,15 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                         disabled={userIsLocationAdmin}
                         onChange={(e) => {
                           if (userIsLocationAdmin) return;
-                          const loc = e.target.value as Location;
-                          const allowedFacs = LOCATION_FACTORIES[loc];
+                          const loc = e.target.value;
+                          const allowedFacs = getConfigFactoriesForLocation(loc, activeConfig);
                           const nextFac = allowedFacs.includes(editDraft.factory)
                             ? editDraft.factory
-                            : allowedFacs[0];
-                          const allowedDepts = getDepartmentsForFactory(nextFac);
+                            : allowedFacs[0] || '';
+                          const allowedDepts = getConfigDepartmentsForFactory(nextFac, activeConfig);
                           const nextDept = allowedDepts.includes(editDraft.department)
                             ? editDraft.department
-                            : allowedDepts[0];
+                            : allowedDepts[0] || '';
                           setEditDraft({
                             ...editDraft,
                             location: loc,
@@ -898,7 +1247,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                         }}
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500"
                       >
-                        {LOCATIONS.map((loc) => (
+                        {locations.map((loc) => (
                           <option key={loc} value={loc}>{loc}</option>
                         ))}
                       </select>
@@ -909,16 +1258,16 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                       <select
                         value={editDraft.factory}
                         onChange={(e) => {
-                          const fac = e.target.value as Factory;
-                          const allowedDepts = getDepartmentsForFactory(fac);
+                          const fac = e.target.value;
+                          const allowedDepts = getConfigDepartmentsForFactory(fac, activeConfig);
                           const nextDept = allowedDepts.includes(editDraft.department)
                             ? editDraft.department
-                            : allowedDepts[0];
+                            : allowedDepts[0] || '';
                           setEditDraft({ ...editDraft, factory: fac, department: nextDept });
                         }}
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 outline-none focus:border-blue-600"
                       >
-                        {LOCATION_FACTORIES[editDraft.location].map((fac) => (
+                        {getConfigFactoriesForLocation(editDraft.location, activeConfig).map((fac) => (
                           <option key={fac} value={fac}>{fac}</option>
                         ))}
                       </select>
@@ -931,7 +1280,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                         onChange={(e) => setEditDraft({ ...editDraft, department: e.target.value })}
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 outline-none focus:border-blue-600"
                       >
-                        {getDepartmentsForFactory(editDraft.factory).map((sec) => (
+                        {getConfigDepartmentsForFactory(editDraft.factory, activeConfig).map((sec) => (
                           <option key={sec} value={sec}>{sec}</option>
                         ))}
                       </select>
@@ -949,14 +1298,36 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                     </div>
 
                     <div>
+                      <label className="block font-bold text-slate-700 mb-1">Workforce Category</label>
+                      <select
+                        value={editDraft.workforceType}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            workforceType: e.target.value as WorkforceType | ''
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 outline-none focus:border-blue-600"
+                      >
+                        <option value="">Unspecified</option>
+                        <option value="Blue Collar">Blue Collar</option>
+                        <option value="White Collar">White Collar</option>
+                      </select>
+                    </div>
+
+                    <div>
                       <label className="block font-bold text-slate-700 mb-1">Workflow Type</label>
                       <select
                         value={editDraft.type}
                         onChange={(e) => setEditDraft({ ...editDraft, type: e.target.value as KaizenType })}
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 outline-none focus:border-blue-600"
                       >
-                        <option value={KaizenType.IMPLEMENTED}>Implemented (200 PKR Base + Position)</option>
-                        <option value={KaizenType.IDEA}>Idea (50 PKR Base)</option>
+                        <option value={KaizenType.IMPLEMENTED}>
+                          Implemented ({awards.acceptedImplementedBase} PKR Base + Position)
+                        </option>
+                        <option value={KaizenType.IDEA}>
+                          Idea ({awards.acceptedIdeaBase} PKR Base)
+                        </option>
                       </select>
                     </div>
 
@@ -1064,14 +1435,46 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                 )}
               </div>
 
+              {user.role === 'ADMIN' && (isEditingDetails || hasUnsavedDraftChanges) && (
+                <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-blue-950">
+                    {hasUnsavedDraftChanges
+                      ? 'You have unsaved edits. Click Save Changes to update the cloud database immediately.'
+                      : 'Edit any fields above, then click Save Changes to apply.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSaveDetailsOnly}
+                    disabled={isSavingModal}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingModal ? 'Saving Changes...' : 'Save Changes'}</span>
+                  </button>
+                </div>
+              )}
+
               {(user.role === 'ADMIN' || selectedKaizen.beforeImg || selectedKaizen.afterImg) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {(user.role === 'ADMIN' || selectedKaizen.beforeImg) && (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-bold text-slate-600">Baseline Photograph (Before)</p>
                         {user.role === 'ADMIN' && editDraft && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {editDraft.beforeImg && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadKaizenImage(editDraft.beforeImg, `${selectedKaizen.id}_before.jpg`)
+                                }
+                                className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[11px] font-bold flex items-center gap-1 transition-colors"
+                                title="Download Before Image"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Save Image</span>
+                              </button>
+                            )}
                             <label className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-[11px] font-bold cursor-pointer flex items-center gap-1">
                               <Upload className="w-3 h-3" />
                               <span>{editDraft.beforeImg ? 'Replace' : 'Add Before Photo'}</span>
@@ -1087,7 +1490,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                                 type="button"
                                 onClick={() => {
                                   setEditDraft({ ...editDraft, beforeImg: '' });
-                                  setEditNotice('Before photo removed — click Save Changes or Confirm decision to apply.');
+                                  setEditNotice('Before photo removed — click Save Changes to apply.');
                                 }}
                                 className="p-1 text-red-600 hover:bg-red-50 rounded"
                                 title="Remove Before Photo"
@@ -1115,10 +1518,23 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
 
                   {(user.role === 'ADMIN' || selectedKaizen.afterImg) && (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-bold text-slate-600">Optimized Photograph (After)</p>
                         {user.role === 'ADMIN' && editDraft && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {editDraft.afterImg && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadKaizenImage(editDraft.afterImg, `${selectedKaizen.id}_after.jpg`)
+                                }
+                                className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[11px] font-bold flex items-center gap-1 transition-colors"
+                                title="Download After Image"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Save Image</span>
+                              </button>
+                            )}
                             <label className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded text-[11px] font-bold cursor-pointer flex items-center gap-1">
                               <Upload className="w-3 h-3" />
                               <span>{editDraft.afterImg ? 'Replace' : 'Add After Photo'}</span>
@@ -1134,7 +1550,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                                 type="button"
                                 onClick={() => {
                                   setEditDraft({ ...editDraft, afterImg: '' });
-                                  setEditNotice('After photo removed — click Save Changes or Confirm decision to apply.');
+                                  setEditNotice('After photo removed — click Save Changes to apply.');
                                 }}
                                 className="p-1 text-red-600 hover:bg-red-50 rounded"
                                 title="Remove After Photo"
@@ -1162,37 +1578,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                 </div>
               )}
 
-              {/* Read-only Criteria Score Display for Department Users or Already-Accepted Summary */}
-              {selectedKaizen.evaluation && user.role !== 'ADMIN' && (
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                    <div>
-                      <h4 className="text-sm font-extrabold text-slate-900">Kaizen Committee Evaluation Criteria</h4>
-                      <p className="text-xs text-slate-500">Weighted 1–3 Rating Assessment</p>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      <span className="text-lg font-extrabold text-blue-700">
-                        {selectedKaizen.evaluation.aggregateScore.toFixed(2)} / 3.00 ({selectedKaizen.evaluation.percentage}%)
-                      </span>
-                      <span className="block text-xs font-bold text-emerald-700">{selectedKaizen.positionLabel}</span>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    {EVALUATION_CRITERIA.map((c) => {
-                      const val = selectedKaizen.evaluation?.scores[c.key] ?? 1;
-                      return (
-                        <div key={c.key} className="bg-white border border-slate-200 rounded-lg p-3 flex justify-between items-center gap-3">
-                          <div>
-                            <p className="font-bold text-slate-900">{c.label} ({c.weightPct}%)</p>
-                            <p className="text-[11px] text-slate-500">{c.guide[val]}</p>
-                          </div>
-                          <span className="text-sm font-extrabold text-slate-900 tabular-nums shrink-0">{val}/3</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              {/* Confidential criteria scores are strictly Admin-only — never shown on Section portals */}
 
               {/* Management Decision & Judgment Criteria Scoring Portal */}
               {user.role === 'ADMIN' ? (
@@ -1201,7 +1587,7 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                     <div>
                       <h4 className="text-sm font-bold">Kaizen Committee Decision & Judgment Portal</h4>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Select Accepted to mark the 7-criteria evaluation rubric and compute factory ranking (1st +1,300 · 2nd +700 · 3rd +500 PKR).
+                        Select Accepted to mark the {criteriaDefs.length}-criteria evaluation rubric and compute factory ranking (1st +{awards.firstPlaceBonus.toLocaleString()} · 2nd +{awards.secondPlaceBonus.toLocaleString()} · 3rd +{awards.thirdPlaceBonus.toLocaleString()} PKR).
                       </p>
                     </div>
 
@@ -1239,10 +1625,10 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                         <div>
                           <h5 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                             <Award className="w-4 h-4 text-blue-700" />
-                            <span>Evaluation Criterion (Rating 1 – 3)</span>
+                            <span>Confidential Admin Marking (Rating 1 – 3)</span>
                           </h5>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Top 3 highest scores in {editDraft?.location || selectedKaizen.location} · {editDraft?.factory || selectedKaizen.factory} ({editDraft?.month || selectedKaizen.month}) automatically win 1st, 2nd & 3rd positions.
+                            Factory Admin only — scoring &amp; month-end adjustments are hidden from section portals. Top 3 across {editDraft?.location || selectedKaizen.location} · {editDraft?.factory || selectedKaizen.factory} ({editDraft?.month || selectedKaizen.month}) stay private until published.
                           </p>
                         </div>
 
@@ -1256,8 +1642,8 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                       </div>
 
                       <div className="space-y-3">
-                        {EVALUATION_CRITERIA.map((criterion, idx) => {
-                          const currentVal = criteriaDraft[criterion.key];
+                        {criteriaDefs.map((criterion, idx) => {
+                          const currentVal = criteriaDraft[criterion.key] ?? 2;
                           return (
                             <div
                               key={criterion.key}
@@ -1331,7 +1717,9 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                     >
                       {isSavingModal
                         ? 'Saving Evaluation & Edits...'
-                        : `Confirm Accepted & Save Criteria Score (${(editDraft?.type || selectedKaizen.type) === KaizenType.IDEA ? '50' : '200'} PKR Base + Position Eligible)`}
+                        : selectedKaizen.status === KaizenStatus.ACCEPTED
+                          ? 'Save Updated Confidential Marking & Changes'
+                          : `Confirm Accepted & Save Criteria Score (${(editDraft?.type || selectedKaizen.type) === KaizenType.IDEA ? awards.acceptedIdeaBase : awards.acceptedImplementedBase} PKR Base + Position Eligible)`}
                     </button>
                   )}
 
@@ -1365,18 +1753,28 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
                   <div className="flex justify-between items-center mb-4">
                     <h4 className="text-xs font-bold text-slate-900">Official Decision Summary</h4>
                     <span className="text-sm font-extrabold text-slate-900">
-                      {selectedKaizen.status} {selectedKaizen.position ? `· ${selectedKaizen.positionLabel}` : ''}
+                      {selectedKaizen.status}
+                      {isPublishedRecord(selectedKaizen) && selectedKaizen.position
+                        ? ` · ${selectedKaizen.positionLabel}`
+                        : ''}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500">Total Assessed Reward</p>
+                  <p className="text-xs text-slate-500">
+                    {isPublishedRecord(selectedKaizen) ? 'Total Assessed Reward' : 'Approved Base Reward'}
+                  </p>
                   <p className="text-xl font-extrabold text-slate-900 tabular-nums mt-0.5">
                     {selectedKaizen.totalReward.toLocaleString()} PKR{' '}
-                    {selectedKaizen.positionBonus > 0 && (
+                    {isPublishedRecord(selectedKaizen) && selectedKaizen.positionBonus > 0 && (
                       <span className="text-xs font-semibold text-emerald-700">
                         ({selectedKaizen.baseReward} Base + {selectedKaizen.positionBonus.toLocaleString()} {selectedKaizen.positionLabel} Bonus)
                       </span>
                     )}
                   </p>
+                  {selectedKaizen.status === KaizenStatus.ACCEPTED && !isPublishedRecord(selectedKaizen) && (
+                    <p className="text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mt-3">
+                      Monthly 1st, 2nd &amp; 3rd positions and bonus rewards will be visible after month-end results are published by your Location Admin.
+                    </p>
+                  )}
                   {selectedKaizen.feedback && (
                     <div className="border-t border-slate-200/80 pt-4 mt-4">
                       <p className="text-xs font-bold text-slate-600 mb-1.5">Management Feedback</p>
@@ -1392,8 +1790,8 @@ const Records: React.FC<RecordsProps> = ({ user, kaizens, onUpdate, onDelete, on
         </div>
       )}
 
-      {/* Single Kaizen Permanent Delete Confirmation Modal (Super Admin Only) */}
-      {userIsSuperAdmin && deleteTarget && (
+      {/* Single Kaizen Permanent Delete Confirmation Modal (Super Admin & Regional Admins for own location) */}
+      {onDelete && deleteTarget && canDeleteKaizen(user, deleteTarget.location) && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-[260]">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
             <div className="bg-red-700 px-5 py-4 text-white flex items-center justify-between">

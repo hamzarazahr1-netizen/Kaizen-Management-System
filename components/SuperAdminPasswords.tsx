@@ -13,18 +13,20 @@ import {
   X
 } from 'lucide-react';
 import {
-  ALL_FACILITIES,
   DEFAULT_DEPARTMENT_PASSWORD,
   DepartmentPasswordRecord,
-  Factory,
-  LOCATIONS,
-  Location,
+  SystemConfig,
   buildDepartmentAccountId,
-  getDepartmentsForFactory,
-  getFactoriesForLocation,
-  getShortFactoryName,
   normalizeDepartmentName
 } from '../types';
+import {
+  DEFAULT_SYSTEM_CONFIG,
+  getConfigAllFacilities,
+  getConfigDepartmentsForFactory,
+  getConfigFactoriesForLocation,
+  getConfigLocations,
+  getConfigShortFactoryName
+} from '../utils/systemConfig';
 import {
   resetDepartmentPasswordToDefault,
   saveDepartmentPassword
@@ -33,12 +35,13 @@ import TrademarkStamp from './TrademarkStamp';
 
 interface SuperAdminPasswordsProps {
   passwordRecords: DepartmentPasswordRecord[];
+  systemConfig?: SystemConfig;
 }
 
 interface PasswordTableRow {
   id: string;
-  location: Location;
-  factory: Factory;
+  location: string;
+  factory: string;
   department: string;
   password: string;
   isDefault: boolean;
@@ -65,9 +68,16 @@ const formatTimestamp = (iso: string): string => {
   });
 };
 
-const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecords }) => {
-  const [locationFilter, setLocationFilter] = useState<'All' | Location>('All');
-  const [factoryFilter, setFactoryFilter] = useState<'All' | Factory>('All');
+const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({
+  passwordRecords,
+  systemConfig
+}) => {
+  const activeConfig = systemConfig || DEFAULT_SYSTEM_CONFIG;
+  const locations = useMemo(() => getConfigLocations(activeConfig), [activeConfig]);
+  const allFacilities = useMemo(() => getConfigAllFacilities(activeConfig), [activeConfig]);
+
+  const [locationFilter, setLocationFilter] = useState<string>('All');
+  const [factoryFilter, setFactoryFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'CUSTOM' | 'DEFAULT'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllPasswords, setShowAllPasswords] = useState(true);
@@ -97,8 +107,8 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
 
   const allRows = useMemo<PasswordTableRow[]>(() => {
     const rows: PasswordTableRow[] = [];
-    ALL_FACILITIES.forEach((fac) => {
-      const units = getDepartmentsForFactory(fac.factory);
+    allFacilities.forEach((fac) => {
+      const units = getConfigDepartmentsForFactory(fac.factory, activeConfig);
       units.forEach((dept) => {
         const id = buildDepartmentAccountId(fac.location, fac.factory, dept);
         const saved = recordMap.get(id);
@@ -117,16 +127,16 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
       });
     });
     return rows;
-  }, [recordMap]);
+  }, [recordMap, allFacilities, activeConfig]);
 
   const availableFactories = useMemo(
-    () => getFactoriesForLocation(locationFilter),
-    [locationFilter]
+    () => getConfigFactoriesForLocation(locationFilter, activeConfig),
+    [locationFilter, activeConfig]
   );
 
-  const handleLocationChange = (val: 'All' | Location) => {
+  const handleLocationChange = (val: string) => {
     setLocationFilter(val);
-    const allowed = getFactoriesForLocation(val);
+    const allowed = getConfigFactoriesForLocation(val, activeConfig);
     if (factoryFilter !== 'All' && !allowed.includes(factoryFilter)) {
       setFactoryFilter('All');
     }
@@ -194,7 +204,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
         resetTarget.department
       );
       setStatusBanner(
-        `Reset ${resetTarget.location} · ${getShortFactoryName(resetTarget.factory)} · ${resetTarget.department} back to default (123). They will be prompted to set a new password on next login.`
+        `Reset ${resetTarget.location} · ${getConfigShortFactoryName(resetTarget.factory, activeConfig)} · ${resetTarget.department} back to default (123). They will be prompted to set a new password on next login.`
       );
       setResetTarget(null);
     } catch (err) {
@@ -224,7 +234,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
         clean === DEFAULT_DEPARTMENT_PASSWORD
       );
       setStatusBanner(
-        `Updated password for ${editTarget.location} · ${getShortFactoryName(editTarget.factory)} · ${editTarget.department}.`
+        `Updated password for ${editTarget.location} · ${getConfigShortFactoryName(editTarget.factory, activeConfig)} · ${editTarget.department}.`
       );
       setEditTarget(null);
       setEditPasswordInput('');
@@ -281,7 +291,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
               Department Password Directory
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Super Admin exclusive · Live list of all Karachi, Lahore & Mirpur factory section passwords saved across Pakistan.
+              Super Admin exclusive · Live list of all {locations.join(', ')} factory section passwords saved across Pakistan.
             </p>
           </div>
         </div>
@@ -327,7 +337,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
         <div className="bg-white p-5 rounded-xl border border-slate-200">
           <p className="text-xs font-bold text-slate-500 mb-1">Total Section Portals</p>
           <p className="text-3xl font-extrabold text-slate-900 tabular-nums">{stats.total}</p>
-          <p className="text-xs text-slate-500 mt-1.5">Across 5 Pakistan Facilities</p>
+          <p className="text-xs text-slate-500 mt-1.5">Across {allFacilities.length} Facilities</p>
         </div>
 
         <div className="bg-emerald-50 p-5 rounded-xl border border-emerald-200">
@@ -361,11 +371,11 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
             <label className="block text-xs font-bold text-slate-600 mb-1.5">Location</label>
             <select
               value={locationFilter}
-              onChange={(e) => handleLocationChange(e.target.value as 'All' | Location)}
+              onChange={(e) => handleLocationChange(e.target.value)}
               className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
             >
-              <option value="All">All Locations (3)</option>
-              {LOCATIONS.map((loc) => (
+              <option value="All">All Locations ({locations.length})</option>
+              {locations.map((loc) => (
                 <option key={loc} value={loc}>
                   {loc}
                 </option>
@@ -377,7 +387,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
             <label className="block text-xs font-bold text-slate-600 mb-1.5">Factory</label>
             <select
               value={factoryFilter}
-              onChange={(e) => setFactoryFilter(e.target.value as 'All' | Factory)}
+              onChange={(e) => setFactoryFilter(e.target.value)}
               className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 text-slate-900 outline-none focus:border-blue-600"
             >
               <option value="All">All Factories</option>
@@ -618,7 +628,7 @@ const SuperAdminPasswords: React.FC<SuperAdminPasswordsProps> = ({ passwordRecor
               <p className="text-xs text-slate-600">
                 Assign a custom password for{' '}
                 <strong className="text-slate-900">
-                  {editTarget.location} · {getShortFactoryName(editTarget.factory)} ·{' '}
+                  {editTarget.location} · {getConfigShortFactoryName(editTarget.factory, activeConfig)} ·{' '}
                   {editTarget.department}
                 </strong>
                 .
