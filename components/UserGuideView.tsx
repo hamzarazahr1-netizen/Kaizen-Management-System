@@ -289,13 +289,15 @@ const UserGuideView: React.FC = () => {
               <div
                 key={n}
                 className={`py-2.5 rounded-lg border ${
-                  n === 4
+                  n === MONTHLY_DEPT_KAIZEN_TARGET
                     ? 'bg-emerald-600 text-white border-emerald-600'
+                    : n > MONTHLY_DEPT_KAIZEN_TARGET
+                    ? 'bg-blue-50 text-blue-800 border-blue-200'
                     : 'bg-slate-50 text-slate-800 border-slate-200'
                 }`}
               >
                 <span className="block text-[10px] opacity-80">{n} / {MONTHLY_DEPT_KAIZEN_TARGET}</span>
-                <span>{n * 25}%</span>
+                <span>{Math.round((n / MONTHLY_DEPT_KAIZEN_TARGET) * 100)}%</span>
               </div>
             ))}
           </div>
@@ -304,18 +306,21 @@ const UserGuideView: React.FC = () => {
             <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200">
               <p className="font-extrabold text-blue-900">Department Participation %</p>
               <p className="font-mono text-slate-800 mt-0.5">(Submitted Kaizens ÷ {MONTHLY_DEPT_KAIZEN_TARGET}) × 100</p>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Anyone can submit more than {MONTHLY_DEPT_KAIZEN_TARGET} — participation increases accordingly (e.g., 3/{MONTHLY_DEPT_KAIZEN_TARGET} = <strong>150%</strong>, 4/{MONTHLY_DEPT_KAIZEN_TARGET} = <strong>200%</strong>).
+              </p>
               <p dir="rtl" style={URDU_FONT_STYLE} className="text-right text-blue-950 mt-1 leading-[1.9]">
-                ہر ڈیپارٹمنٹ کا ماہانہ ہدف 4 کائزن ہے۔ مثلاً 2 کائزن جمع ہوں تو 2÷4 = 50% شرکت۔
+                ہر ڈیپارٹمنٹ کا ماہانہ ہدف 2 کائزن ہے۔ مثلاً 1 کائزن جمع ہو تو 1÷2 = 50%، 2 کائزن = 100% اور 3 کائزن = 150% شرکت۔
               </p>
             </div>
             <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200">
               <p className="font-extrabold text-emerald-900">Factory Overall Participation %</p>
-              <p className="font-mono text-slate-800 mt-0.5">All Submitted Kaizens ÷ (4 × No. of Depts) × 100</p>
+              <p className="font-mono text-slate-800 mt-0.5">All Submitted Kaizens ÷ ({MONTHLY_DEPT_KAIZEN_TARGET} × No. of Depts) × 100</p>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                Example: Molty Foam (5 sections × 4 = 20 target). If 5 Kaizens submitted (incl. Pending &amp; Accepted) → 5 ÷ 20 = <strong>25.0%</strong>
+                Example: Molty Foam (5 sections × {MONTHLY_DEPT_KAIZEN_TARGET} = 10 target). If 5 Kaizens submitted (incl. Pending &amp; Accepted) → 5 ÷ 10 = <strong>50.0%</strong>
               </p>
               <p dir="rtl" style={URDU_FONT_STYLE} className="text-right text-emerald-950 mt-1 leading-[1.9]">
-                فیکٹری کی مجموعی شرکت = تمام جمع شدہ کائزن (بشمول پینڈنگ اور منظور شدہ) ÷ (4 × کل ڈیپارٹمنٹس)۔ مثلاً 5 سیکشن کا ہدف 20 ہے اور 5 کائزن جمع ہوں تو 25% شرکت۔
+                فیکٹری کی مجموعی شرکت = تمام جمع شدہ کائزن (بشمول پینڈنگ اور منظور شدہ) ÷ (2 × کل ڈیپارٹمنٹس)۔ مثلاً 5 سیکشن کا ہدف 10 ہے اور 5 کائزن جمع ہوں تو 50% شرکت۔
               </p>
             </div>
           </div>

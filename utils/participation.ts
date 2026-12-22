@@ -13,8 +13,8 @@ import {
 export interface DeptParticipationMetric {
   department: string;
   submitted: number;
-  target: number; // Always monthlyDeptTarget per month (e.g., 4)
-  participation: number; // e.g., 2 / 4 = 50.0
+  target: number; // Always monthlyDeptTarget per month (e.g., 2)
+  participation: number; // e.g., 1 / 2 = 50.0, 3 / 2 = 150.0
 }
 
 export interface FactoryParticipationSummary {
@@ -72,7 +72,7 @@ export function computeDeptParticipation(
   const safeMonths = Math.max(1, monthsCount);
   const safeTarget = Math.max(1, monthlyDeptTarget);
   const avgMonthlySubmitted = submitted / safeMonths;
-  // Keep per-department target strictly at monthlyDeptTarget (default 4/mo)
+  // Keep per-department target strictly at monthlyDeptTarget (default 2/mo)
   const participation = (avgMonthlySubmitted / safeTarget) * 100;
   return {
     target: safeTarget,
@@ -121,7 +121,7 @@ export function getLastSixMonths(endMonth: string): string[] {
 /**
  * Computes a factory's overall participation strictly from total submitted Kaizens
  * (including Pending & Accepted) against total factory target:
- *   Monthly Factory Target = monthlyDeptTarget × Number of Departments (default 4 × Depts)
+ *   Monthly Factory Target = monthlyDeptTarget × Number of Departments (default 2 × Depts)
  *   Factory Participation % = (All Submitted Kaizens ÷ (Monthly Target × Months)) × 100
  */
 export function computeFactoryParticipation(
@@ -150,7 +150,7 @@ export function computeFactoryParticipation(
     return {
       department: dept,
       submitted,
-      target, // strictly 4/mo (or configured target)
+      target, // strictly 2/mo (or configured target)
       participation
     };
   });

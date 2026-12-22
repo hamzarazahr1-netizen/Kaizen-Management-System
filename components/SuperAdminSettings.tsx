@@ -669,7 +669,7 @@ const SuperAdminSettings: React.FC<SuperAdminSettingsProps> = ({ config, onConfi
                 onChange={(e) =>
                   setDraft((prev) => ({
                     ...prev,
-                    monthlyDeptTarget: Math.max(1, Math.min(100, Number(e.target.value) || 4))
+                    monthlyDeptTarget: Math.max(1, Math.min(100, Number(e.target.value) || 2))
                   }))
                 }
                 className="w-full max-w-[200px] px-4 py-2.5 border border-slate-200 rounded-lg text-lg font-extrabold text-blue-700 tabular-nums bg-slate-50 focus:bg-white focus:border-blue-600 outline-none"
@@ -961,7 +961,7 @@ const SuperAdminSettings: React.FC<SuperAdminSettingsProps> = ({ config, onConfi
             </div>
             <div className="p-5 space-y-4 text-xs text-slate-700">
               <p>
-                Restore default Locations (Karachi, Lahore, Mirpur), Factories (Master Lifestyle &amp; Master Molty Foam), Target (4/dept/mo), Awards (1,300 / 700 / 500, 200, 50), and the 7 default evaluation criteria? Existing Kaizen records will <strong>not</strong> be deleted.
+                Restore default Locations (Karachi, Lahore, Mirpur), Factories (Master Lifestyle &amp; Master Molty Foam), Target (2/dept/mo), Awards (1,300 / 700 / 500, 200, 50), and the 7 default evaluation criteria? Existing Kaizen records will <strong>not</strong> be deleted.
               </p>
               <div className="flex justify-end gap-2">
                 <button

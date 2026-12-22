@@ -251,7 +251,7 @@ export const buildPublishedResultId = (
   return `pub_${slug(location)}_${slug(factory)}_${slug(month)}`.slice(0, 128);
 };
 
-export const MONTHLY_DEPT_KAIZEN_TARGET = 4;
+export const MONTHLY_DEPT_KAIZEN_TARGET = 2;
 
 export const DEFAULT_DEPARTMENT_PASSWORD = '123';
 

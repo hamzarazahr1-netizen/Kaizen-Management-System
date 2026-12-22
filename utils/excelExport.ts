@@ -333,7 +333,7 @@ export async function exportKaizensWithPicturesExcel(
     });
 
   // =========================================================================
-  // SHEET 4: Facility & Section Participation Summary (Target = 4/dept/mo)
+  // SHEET 4: Facility & Section Participation Summary (Target = 2/dept/mo)
   // =========================================================================
   const wsSections = workbook.addWorksheet('Section Participation');
   wsSections.columns = [
@@ -370,7 +370,7 @@ export async function exportKaizensWithPicturesExcel(
     'Location',
     'Factory',
     'No. of Depts',
-    'Target (S×4×Mo)',
+    `Target (S×${MONTHLY_DEPT_KAIZEN_TARGET}×Mo)`,
     'Total Submitted',
     'Formula',
     'Factory Participation %',

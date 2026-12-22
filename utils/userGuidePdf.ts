@@ -117,9 +117,9 @@ export const PORTAL_NAVIGATION_ITEMS: BilingualStep[] = [
   {
     number: 'A',
     enTitle: 'Dashboard',
-    enBody: 'View monthly Kaizen count, participation % vs. target of 4/month, reward totals, and Top 3 winners.',
+    enBody: `View monthly Kaizen count, participation % vs. target of ${MONTHLY_DEPT_KAIZEN_TARGET}/month, reward totals, and Top 3 winners.`,
     urTitle: 'ڈیش بورڈ (Dashboard)',
-    urBody: 'ماہانہ کائزن کی تعداد، 4 کائزن ہدف کے مطابق شرکت (%)، کل انعامات اور ٹاپ 3 ونرز دیکھیں۔'
+    urBody: `ماہانہ کائزن کی تعداد، ${MONTHLY_DEPT_KAIZEN_TARGET} کائزن ہدف کے مطابق شرکت (%)، کل انعامات اور ٹاپ 3 ونرز دیکھیں۔`
   },
   {
     number: 'B',
@@ -689,27 +689,25 @@ export async function downloadBilingualUserGuidePdf(): Promise<void> {
     { align: 'center' }
   );
 
-  const targetExamples = [
-    { label: '0 / 4', pct: '0%' },
-    { label: '1 / 4', pct: '25%' },
-    { label: '2 / 4', pct: '50%' },
-    { label: '3 / 4', pct: '75%' },
-    { label: '4 / 4', pct: '100%' }
-  ];
+  const targetExamples = [0, 1, 2, 3, 4].map((n) => ({
+    label: `${n} / ${MONTHLY_DEPT_KAIZEN_TARGET}`,
+    pct: `${Math.round((n / MONTHLY_DEPT_KAIZEN_TARGET) * 100)}%`
+  }));
   const pillW = (contentW - 24) / 5;
   targetExamples.forEach((ex, idx) => {
     const px = margin + 4 + idx * (pillW + 4);
-    pdf.setFillColor(idx === 4 ? 5 : 255, idx === 4 ? 150 : 255, idx === 4 ? 105 : 255);
+    const isTarget = idx === MONTHLY_DEPT_KAIZEN_TARGET;
+    pdf.setFillColor(isTarget ? 5 : 255, isTarget ? 150 : 255, isTarget ? 105 : 255);
     pdf.setDrawColor(110, 231, 183);
     pdf.roundedRect(px, curY + 10.5, pillW, 7.5, 1.2, 1.2, 'FD');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.6);
-    pdf.setTextColor(idx === 4 ? 255 : 6, idx === 4 ? 255 : 78, idx === 4 ? 255 : 59);
+    pdf.setTextColor(isTarget ? 255 : 6, isTarget ? 255 : 78, isTarget ? 255 : 59);
     pdf.text(`${ex.label} = ${ex.pct}`, px + pillW / 2, curY + 15.3, { align: 'center' });
   });
 
   const targetUr = renderUrduCanvas(
-    'ہر ڈیپارٹمنٹ کا ماہانہ ہدف 4 کائزن ہے۔ اگر 2 کائزن جمع ہوں تو 50% شرکت ہو گی۔',
+    `ہر ڈیپارٹمنٹ کا ماہانہ ہدف ${MONTHLY_DEPT_KAIZEN_TARGET} کائزن ہے۔ 1 جمع = 50%، 2 جمع = 100% اور 3 جمع = 150% شرکت۔`,
     {
       widthMm: contentW - 10,
       fontSizePx: 23,
@@ -977,7 +975,7 @@ export async function downloadBilingualUserGuidePdf(): Promise<void> {
   pdf.setTextColor(255, 255, 255);
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
-  pdf.text('HOW PARTICIPATION % IS CALCULATED (MONTHLY TARGET = 4 / DEPT)', margin + 4, y4 + 5.4);
+  pdf.text(`HOW PARTICIPATION % IS CALCULATED (MONTHLY TARGET = ${MONTHLY_DEPT_KAIZEN_TARGET} / DEPT)`, margin + 4, y4 + 5.4);
 
   const halfW = (contentW - 10) / 2;
   // Left sub-box: Department formula
@@ -991,15 +989,15 @@ export async function downloadBilingualUserGuidePdf(): Promise<void> {
   pdf.setFont('courier', 'bold');
   pdf.setFontSize(8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text('(Submitted ÷ 4) × 100', margin + 6.5, y4 + 22);
+  pdf.text(`(Submitted ÷ ${MONTHLY_DEPT_KAIZEN_TARGET}) × 100`, margin + 6.5, y4 + 22);
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.6);
+  pdf.setFontSize(7.3);
   pdf.setTextColor(51, 65, 85);
-  pdf.text('Example: 2 Kaizens in a month = 2/4 = 50%', margin + 6.5, y4 + 27);
-  pdf.text('Example: 4 Kaizens in a month = 4/4 = 100%', margin + 6.5, y4 + 31.5);
+  pdf.text(`Example: 1 Kaizen = 1/${MONTHLY_DEPT_KAIZEN_TARGET} = 50%  |  2 = 100%`, margin + 6.5, y4 + 27);
+  pdf.text(`More than ${MONTHLY_DEPT_KAIZEN_TARGET}? e.g. 3/${MONTHLY_DEPT_KAIZEN_TARGET} = 150%, 4/${MONTHLY_DEPT_KAIZEN_TARGET} = 200%`, margin + 6.5, y4 + 31.5);
 
   const deptFormUr = renderUrduCanvas(
-    'ڈیپارٹمنٹ کی شرکت = (جمع شدہ کائزن ÷ 4) × 100\nمثال: 2 کائزن = 50%  |  4 کائزن = 100%',
+    `ڈیپارٹمنٹ کی شرکت = (جمع شدہ کائزن ÷ ${MONTHLY_DEPT_KAIZEN_TARGET}) × 100\nمثال: 1 = 50%  |  2 = 100%  |  3 = 150%`,
     {
       widthMm: halfW - 6,
       fontSizePx: 21,
@@ -1027,18 +1025,18 @@ export async function downloadBilingualUserGuidePdf(): Promise<void> {
   pdf.setFont('courier', 'bold');
   pdf.setFontSize(7.3);
   pdf.setTextColor(15, 23, 42);
-  pdf.text('Total Submitted ÷ (4 × Depts)', rx + 3, y4 + 22);
+  pdf.text(`Total Submitted ÷ (${MONTHLY_DEPT_KAIZEN_TARGET} × Depts)`, rx + 3, y4 + 22);
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.2);
   pdf.setTextColor(51, 65, 85);
   const facExLines = pdf.splitTextToSize(
-    'Example (5 sections × 4 = 20 target): 5 Kaizens received (incl. Pending) = 5 ÷ 20 = 25%.',
+    `Example (5 sections × ${MONTHLY_DEPT_KAIZEN_TARGET} = 10 target): 5 Kaizens received (incl. Pending) = 5 ÷ 10 = 50%.`,
     halfW - 6
   );
   pdf.text(facExLines, rx + 3, y4 + 26.8, { lineHeightFactor: 1.32 });
 
   const facFormUr = renderUrduCanvas(
-    'فیکٹری شرکت = کل جمع شدہ کائزن ÷ (4 × کل ڈیپارٹمنٹس)۔ (5 سیکشن کا ہدف 20، اگر 5 کائزن ملیں تو 25%)',
+    `فیکٹری شرکت = کل جمع شدہ کائزن ÷ (${MONTHLY_DEPT_KAIZEN_TARGET} × کل ڈیپارٹمنٹس)۔ (5 سیکشن کا ہدف 10، اگر 5 کائزن ملیں تو 50%)`,
     {
       widthMm: halfW - 6,
       fontSizePx: 20.5,
