@@ -76,13 +76,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
             <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <img
-                  src="/pwa-192x192.png"
-                  alt="Master Kaizen Icon"
-                  className="w-8 h-8 rounded-lg shrink-0"
+                  src="/mgi-kaizen-192.png"
+                  alt="MGI Digital Kaizen Portal Icon"
+                  className="w-8 h-8 rounded-lg shrink-0 border border-white/15"
                 />
                 <div>
                   <h3 id="pwa-install-guide-title" className="text-sm font-extrabold leading-tight">
-                    Install Master Kaizen
+                    MGI Digital Kaizen Portal
                   </h3>
                   <p className="text-[11px] text-slate-300">Add to your phone Home Screen</p>
                 </div>
