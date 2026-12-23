@@ -66,6 +66,8 @@ import SuperAdminSettings from './components/SuperAdminSettings';
 import KaizenExamplesView from './components/KaizenExamplesView';
 import SuggestionBoxView from './components/SuggestionBoxView';
 import UserGuideView from './components/UserGuideView';
+import PWAInstallButton from './components/PWAInstallButton';
+import OfflineIndicator from './components/OfflineIndicator';
 import { downloadBilingualUserGuidePdf } from './utils/userGuidePdf';
 import { enrichKaizensWithRankings } from './utils/kaizenScoring';
 import {
@@ -925,6 +927,7 @@ const AppContent: React.FC = () => {
 
       {/* Bottom Controls */}
       <div className="p-3 border-t border-slate-800 space-y-1.5">
+        <PWAInstallButton variant="sidebar" />
         <button
           type="button"
           onClick={handleDownloadGuidePdf}
@@ -1059,7 +1062,7 @@ const AppContent: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="text-right hidden xl:block">
               <p className="text-xs font-bold text-slate-900">{currentUser.department}</p>
               <p className="text-[11px] text-slate-500">
@@ -1069,6 +1072,9 @@ const AppContent: React.FC = () => {
                     ? `${currentUser.location} · All Location Factories`
                     : `${currentUser.location} · ${currentUser.factory}`}
               </p>
+            </div>
+            <div className="md:hidden">
+              <PWAInstallButton variant="header" />
             </div>
             <button
               type="button"
@@ -1216,6 +1222,7 @@ const AppContent: React.FC = () => {
 const App: React.FC = () => (
   <AppErrorBoundary>
     <AppContent />
+    <OfflineIndicator />
   </AppErrorBoundary>
 );
 

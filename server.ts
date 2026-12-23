@@ -136,9 +136,45 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    // Self-destruct any previously installed vite-plugin-pwa dev service worker
+    app.get('/dev-sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.send(`
+        self.addEventListener('install', () => self.skipWaiting());
+        self.addEventListener('activate', (event) => {
+          event.waitUntil((async () => {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+            await self.registration.unregister();
+            const clients = await self.clients.matchAll({ type: 'window' });
+            clients.forEach((c) => c.navigate(c.url));
+          })());
+        });
+      `);
+    });
+
+    // No-op /@vite/client stub so any stale cached HTML never opens a blocked HMR WebSocket
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.send(`
+        export function createHotContext() {
+          return {
+            accept() {}, acceptExports() {}, dispose() {}, prune() {},
+            invalidate() {}, on() {}, off() {}, send() {}, data: {}
+          };
+        }
+        export function updateStyle() {}
+        export function removeStyle() {}
+        export function injectQuery(url) { return url; }
+        export class ErrorOverlay {}
+      `);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa'
     });
     app.use(vite.middlewares);

@@ -1,7 +1,34 @@
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  if (import.meta.env.PROD) {
+    try {
+      registerSW({
+        immediate: true,
+        onRegisterError(err) {
+          console.warn('Service worker registration skipped:', err);
+        }
+      });
+    } catch (err) {
+      console.warn('Service worker unavailable:', err);
+    }
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          const url = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
+          if (url.includes('dev-sw.js')) {
+            reg.unregister().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
+  }
+}
 
 const rootElement = document.getElementById('root');
 

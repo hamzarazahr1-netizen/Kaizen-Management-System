@@ -16,6 +16,7 @@ import {
 } from '../utils/systemConfig';
 import { fetchDepartmentPassword } from '../utils/departmentPasswords';
 import TrademarkStamp from './TrademarkStamp';
+import PWAInstallButton from './PWAInstallButton';
 
 interface LoginProps {
   onLogin: (user: User) => void;
@@ -654,6 +655,8 @@ const Login: React.FC<LoginProps> = ({ onLogin, systemConfig }) => {
                 </>
               )}
             </button>
+
+            <PWAInstallButton variant="login" />
 
             <div className="pt-4 border-t border-slate-100 text-center space-y-1.5">
               <p className="text-[11px] text-slate-500">

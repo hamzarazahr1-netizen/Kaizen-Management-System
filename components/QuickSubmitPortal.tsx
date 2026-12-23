@@ -3,6 +3,7 @@ import { CheckCircle2, PlusCircle, LogIn } from 'lucide-react';
 import { Kaizen, SystemConfig } from '../types';
 import KaizenForm from './KaizenForm';
 import TrademarkStamp from './TrademarkStamp';
+import PWAInstallButton from './PWAInstallButton';
 
 interface QuickSubmitPortalProps {
   initialLocation?: string;
@@ -62,14 +63,17 @@ const QuickSubmitPortal: React.FC<QuickSubmitPortalProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onGoToLogin}
-          className="px-3.5 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-        >
-          <LogIn className="w-3.5 h-3.5" />
-          <span>Portal Login</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="header" />
+          <button
+            type="button"
+            onClick={onGoToLogin}
+            className="px-3.5 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Portal Login</span>
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 p-4 md:p-6 pb-16">
